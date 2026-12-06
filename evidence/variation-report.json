@@ -1,0 +1,61 @@
+{
+  "generatedAt": "2026-12-06T15:21:37.198Z",
+  "methodology": "Jaccard distance over behavioral tags, axis labels, and selected behavior keywords.",
+  "metrics": {
+    "totalPackages": 4,
+    "uniqueRepos": 3,
+    "uniqueAxes": 4,
+    "axisDistribution": {
+      "Eligibility & Thresholds": 1,
+      "Conflict Resolution & Precedence": 1,
+      "Stateful Lifecycle Transitions": 1,
+      "Quota & Burst Invariants": 1,
+      "Boundary & Rollback Semantics": 0
+    },
+    "averageBehavioralDistance": 1,
+    "pairwiseSimilarity": [
+      {
+        "leftId": "PKG-001",
+        "rightId": "PKG-002",
+        "sameRepo": true,
+        "axisDiffers": true,
+        "behavioralDistance": 1
+      },
+      {
+        "leftId": "PKG-001",
+        "rightId": "PKG-003",
+        "sameRepo": false,
+        "axisDiffers": true,
+        "behavioralDistance": 1
+      },
+      {
+        "leftId": "PKG-001",
+        "rightId": "PKG-004",
+        "sameRepo": false,
+        "axisDiffers": true,
+        "behavioralDistance": 1
+      },
+      {
+        "leftId": "PKG-002",
+        "rightId": "PKG-003",
+        "sameRepo": false,
+        "axisDiffers": true,
+        "behavioralDistance": 1
+      },
+      {
+        "leftId": "PKG-002",
+        "rightId": "PKG-004",
+        "sameRepo": false,
+        "axisDiffers": true,
+        "behavioralDistance": 1
+      },
+      {
+        "leftId": "PKG-003",
+        "rightId": "PKG-004",
+        "sameRepo": false,
+        "axisDiffers": true,
+        "behavioralDistance": 1
+      }
+    ]
+  }
+}

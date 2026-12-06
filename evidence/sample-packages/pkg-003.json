@@ -1,0 +1,249 @@
+{
+  "schemaVersion": "1.0.0",
+  "exportedAt": "2026-12-06T15:21:37.147Z",
+  "taskPackage": {
+    "id": "PKG-003",
+    "title": "Dead-Letter Quarantine with Exponential Backoff & Idempotency",
+    "repoId": "repo-task-queue",
+    "repoSlug": "task-queue",
+    "baseVersionTag": "v2.1.0",
+    "baseCommitSha": "7c1e904",
+    "variationAxis": "Stateful Lifecycle Transitions",
+    "difficulty": "Advanced",
+    "createdAt": "2026-11-19T09:15:00Z",
+    "origin": "Sample",
+    "targetFile": "src/queue.ts",
+    "behavioralTags": [
+      "exponential-backoff",
+      "dead-letter-queue",
+      "idempotency-dedup",
+      "deferred-claim"
+    ],
+    "requirements": {
+      "overview": "Extend PriorityTaskQueue with retryable failure handling using exponential backoff scheduling, automatic dead-letter quarantine once maxAttempts is exhausted, and idempotency-key deduplication on enqueue.",
+      "functionalRules": [
+        "Extend JobInput with optional maxAttempts (default 1, preserving existing immediate-fail behavior), baseBackoffMs (default 1000), and idempotencyKey.",
+        "If enqueue() receives an idempotencyKey matching an existing non-dead-lettered job, return that existing job record instead of creating a duplicate or throwing.",
+        "When fail(jobId, errorMessage, now) is called on a running job whose attempts < maxAttempts, transition status back to \"queued\" and set nextEligibleAt = now + baseBackoffMs * 2^(attempts - 1).",
+        "claimNext(now) must skip queued jobs whose nextEligibleAt > now so backed-off jobs cannot run early.",
+        "When a job fails on its final attempt (attempts >= maxAttempts) and maxAttempts > 1, transition status to \"dead_letter\" (when maxAttempts === 1, keep existing \"failed\" status for backwards compatibility). Add getDeadLetterJobs() and requeueDeadLetter(jobId, now)."
+      ],
+      "edgeCases": [
+        "A job with maxAttempts=3 fails at t=1000 (attempt 1 -> nextEligibleAt=2000), fails at t=2000 (attempt 2 -> nextEligibleAt=4000), and moves to dead_letter on attempt 3.",
+        "requeueDeadLetter(jobId, now) resets attempts to 0, clears error, sets status to \"queued\", and makes the job immediately eligible at now.",
+        "Calling claimNext(now) while high-priority job is in backoff must still claim a lower-priority ready job."
+      ],
+      "acceptanceCriteria": [
+        "All existing PriorityTaskQueue regression tests pass unchanged (default maxAttempts=1 still enters \"failed\").",
+        "Backoff timing follows exact geometric progression baseBackoffMs * 2^(attempts - 1).",
+        "Dead-lettered jobs are excluded from claimNext until explicitly requeued."
+      ],
+      "outOfScope": [
+        "Random jitter in backoff delays",
+        "Distributed lock heartbeats or external storage persistence"
+      ]
+    },
+    "referenceImplementation": "export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'dead_letter';\n\nexport interface JobInput {\n  id: string;\n  type: string;\n  priority: number;\n  payload?: Record<string, unknown>;\n  maxAttempts?: number;\n  baseBackoffMs?: number;\n  idempotencyKey?: string;\n}\n\nexport interface JobRecord {\n  id: string;\n  type: string;\n  priority: number;\n  payload: Record<string, unknown>;\n  status: JobStatus;\n  enqueuedAt: number;\n  startedAt?: number;\n  completedAt?: number;\n  error?: string;\n  attempts: number;\n  maxAttempts: number;\n  baseBackoffMs: number;\n  nextEligibleAt: number;\n  idempotencyKey?: string;\n}\n\nexport class PriorityTaskQueue {\n  private jobs: Map<string, JobRecord> = new Map();\n  private idempotencyIndex: Map<string, string> = new Map();\n  private sequence = 0;\n  private maxConcurrent: number;\n\n  constructor(maxConcurrent = 2) {\n    if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) {\n      throw new Error('maxConcurrent must be an integer >= 1');\n    }\n    this.maxConcurrent = maxConcurrent;\n  }\n\n  enqueue(input: JobInput, now = Date.now()): JobRecord {\n    if (input.idempotencyKey) {\n      const existingId = this.idempotencyIndex.get(input.idempotencyKey);\n      if (existingId) {\n        const existingJob = this.jobs.get(existingId);\n        if (existingJob && existingJob.status !== 'dead_letter') {\n          return { ...existingJob };\n        }\n      }\n    }\n\n    if (!input.id || this.jobs.has(input.id)) {\n      throw new Error(`Duplicate or empty job id: ${input.id}`);\n    }\n\n    const maxAttempts = input.maxAttempts ?? 1;\n    const baseBackoffMs = input.baseBackoffMs ?? 1000;\n    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {\n      throw new Error('maxAttempts must be an integer >= 1');\n    }\n    if (baseBackoffMs < 0) {\n      throw new Error('baseBackoffMs must be non-negative');\n    }\n\n    const record: JobRecord = {\n      id: input.id,\n      type: input.type,\n      priority: input.priority,\n      payload: input.payload ? { ...input.payload } : {},\n      status: 'queued',\n      enqueuedAt: now + this.sequence * 0.0001,\n      attempts: 0,\n      maxAttempts,\n      baseBackoffMs,\n      nextEligibleAt: now,\n      idempotencyKey: input.idempotencyKey,\n    };\n    this.sequence += 1;\n    this.jobs.set(record.id, record);\n    if (input.idempotencyKey) {\n      this.idempotencyIndex.set(input.idempotencyKey, record.id);\n    }\n    return { ...record };\n  }\n\n  claimNext(now = Date.now()): JobRecord | null {\n    const runningCount = this.listByStatus('running').length;\n    if (runningCount >= this.maxConcurrent) {\n      return null;\n    }\n    const eligible = Array.from(this.jobs.values()).filter(\n      (job) => job.status === 'queued' && job.nextEligibleAt <= now,\n    );\n    if (eligible.length === 0) {\n      return null;\n    }\n    eligible.sort((a, b) => {\n      if (b.priority !== a.priority) return b.priority - a.priority;\n      return a.enqueuedAt - b.enqueuedAt;\n    });\n    const next = this.jobs.get(eligible[0].id)!;\n    next.status = 'running';\n    next.startedAt = now;\n    next.attempts += 1;\n    return { ...next };\n  }\n\n  complete(jobId: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'running') {\n      throw new Error(`Job ${jobId} is not currently running`);\n    }\n    job.status = 'completed';\n    job.completedAt = now;\n    return { ...job };\n  }\n\n  fail(jobId: string, errorMessage: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'running') {\n      throw new Error(`Job ${jobId} is not currently running`);\n    }\n    job.error = errorMessage;\n\n    if (job.attempts < job.maxAttempts) {\n      const delayMs = job.baseBackoffMs * Math.pow(2, job.attempts - 1);\n      job.status = 'queued';\n      job.nextEligibleAt = now + delayMs;\n      return { ...job };\n    }\n\n    job.status = job.maxAttempts > 1 ? 'dead_letter' : 'failed';\n    job.completedAt = now;\n    return { ...job };\n  }\n\n  getDeadLetterJobs(): JobRecord[] {\n    return this.listByStatus('dead_letter');\n  }\n\n  requeueDeadLetter(jobId: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'dead_letter') {\n      throw new Error(`Job ${jobId} is not in dead_letter state`);\n    }\n    job.status = 'queued';\n    job.attempts = 0;\n    job.error = undefined;\n    job.completedAt = undefined;\n    job.nextEligibleAt = now;\n    return { ...job };\n  }\n\n  getJob(jobId: string): JobRecord | undefined {\n    const found = this.jobs.get(jobId);\n    return found ? { ...found } : undefined;\n  }\n\n  listByStatus(status: JobStatus): JobRecord[] {\n    return Array.from(this.jobs.values())\n      .filter((job) => job.status === status)\n      .map((job) => ({ ...job }));\n  }\n}\n",
+    "featureTests": "import { PriorityTaskQueue } from '../src/queue';\n\ntest('applies exponential backoff delays and quarantines into dead_letter after maxAttempts', () => {\n  const queue = new PriorityTaskQueue(2);\n  queue.enqueue({ id: 'pay-1', type: 'charge', priority: 10, maxAttempts: 3, baseBackoffMs: 500 }, 1000);\n\n  // Attempt 1\n  const a1 = queue.claimNext(1000);\n  assert.equal(a1?.attempts, 1);\n  const f1 = queue.fail('pay-1', 'gateway 503', 1000);\n  assert.equal(f1.status, 'queued');\n  assert.equal(f1.nextEligibleAt, 1500);\n  assert.equal(queue.claimNext(1499), null);\n\n  // Attempt 2\n  const a2 = queue.claimNext(1500);\n  assert.equal(a2?.attempts, 2);\n  const f2 = queue.fail('pay-1', 'gateway 503', 1500);\n  assert.equal(f2.status, 'queued');\n  assert.equal(f2.nextEligibleAt, 2500); // 1500 + 500 * 2^1\n  assert.equal(queue.claimNext(2499), null);\n\n  // Attempt 3 -> dead_letter\n  const a3 = queue.claimNext(2500);\n  assert.equal(a3?.attempts, 3);\n  const f3 = queue.fail('pay-1', 'permanent decline', 2500);\n  assert.equal(f3.status, 'dead_letter');\n  assert.equal(queue.getDeadLetterJobs().length, 1);\n  assert.equal(queue.claimNext(99999), null);\n});\n\ntest('skips backed-off high-priority job so lower-priority ready job can execute', () => {\n  const queue = new PriorityTaskQueue(2);\n  queue.enqueue({ id: 'hi', type: 'sync', priority: 10, maxAttempts: 2, baseBackoffMs: 1000 }, 100);\n  queue.enqueue({ id: 'lo', type: 'digest', priority: 1 }, 100);\n\n  queue.claimNext(100); // claims 'hi'\n  queue.fail('hi', 'transient', 100); // eligible at 1100\n\n  const next = queue.claimNext(200);\n  assert.equal(next?.id, 'lo');\n});\n\ntest('deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter', () => {\n  const queue = new PriorityTaskQueue(1);\n  const j1 = queue.enqueue({ id: 'ord-1', type: 'order', priority: 5, maxAttempts: 2, baseBackoffMs: 100, idempotencyKey: 'key-42' }, 0);\n  const dup = queue.enqueue({ id: 'ord-2', type: 'order', priority: 5, idempotencyKey: 'key-42' }, 10);\n\n  assert.equal(dup.id, j1.id);\n  assert.equal(queue.listByStatus('queued').length, 1);\n\n  // Exhaust attempts to dead_letter\n  queue.claimNext(10);\n  queue.fail('ord-1', 'err1', 10);\n  queue.claimNext(110);\n  queue.fail('ord-1', 'err2', 110);\n  assert.equal(queue.getJob('ord-1')?.status, 'dead_letter');\n\n  const requeued = queue.requeueDeadLetter('ord-1', 500);\n  assert.equal(requeued.status, 'queued');\n  assert.equal(requeued.attempts, 0);\n  assert.equal(queue.claimNext(500)?.id, 'ord-1');\n});\n",
+    "mutants": [
+      {
+        "id": "MUT-003-A",
+        "label": "Uses linear backoff instead of exponential backoff",
+        "faultCategory": "Timing Formula Defect",
+        "description": "Computes delay as baseBackoffMs * attempts rather than baseBackoffMs * 2^(attempts - 1), causing early claim on retry 2+.",
+        "mutatedCode": "export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'dead_letter';\nexport interface JobInput { id: string; type: string; priority: number; payload?: Record<string, unknown>; maxAttempts?: number; baseBackoffMs?: number; idempotencyKey?: string; }\nexport interface JobRecord { id: string; type: string; priority: number; payload: Record<string, unknown>; status: JobStatus; enqueuedAt: number; startedAt?: number; completedAt?: number; error?: string; attempts: number; maxAttempts: number; baseBackoffMs: number; nextEligibleAt: number; idempotencyKey?: string; }\nexport class PriorityTaskQueue {\n  private jobs: Map<string, JobRecord> = new Map();\n  private idempotencyIndex: Map<string, string> = new Map();\n  private sequence = 0;\n  private maxConcurrent: number;\n  constructor(maxConcurrent = 2) {\n    if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) throw new Error('bad maxConcurrent');\n    this.maxConcurrent = maxConcurrent;\n  }\n  enqueue(input: JobInput, now = Date.now()): JobRecord {\n    if (input.idempotencyKey && this.idempotencyIndex.has(input.idempotencyKey)) {\n      const existing = this.jobs.get(this.idempotencyIndex.get(input.idempotencyKey)!);\n      if (existing && existing.status !== 'dead_letter') return { ...existing };\n    }\n    if (!input.id || this.jobs.has(input.id)) throw new Error('dup');\n    const record: JobRecord = {\n      id: input.id, type: input.type, priority: input.priority, payload: input.payload ? { ...input.payload } : {},\n      status: 'queued', enqueuedAt: now + this.sequence * 0.0001, attempts: 0,\n      maxAttempts: input.maxAttempts ?? 1, baseBackoffMs: input.baseBackoffMs ?? 1000,\n      nextEligibleAt: now, idempotencyKey: input.idempotencyKey,\n    };\n    this.sequence += 1;\n    this.jobs.set(record.id, record);\n    if (input.idempotencyKey) this.idempotencyIndex.set(input.idempotencyKey, record.id);\n    return { ...record };\n  }\n  claimNext(now = Date.now()): JobRecord | null {\n    if (this.listByStatus('running').length >= this.maxConcurrent) return null;\n    const eligible = Array.from(this.jobs.values()).filter((j) => j.status === 'queued' && j.nextEligibleAt <= now);\n    if (eligible.length === 0) return null;\n    eligible.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.enqueuedAt - b.enqueuedAt));\n    const next = this.jobs.get(eligible[0].id)!;\n    next.status = 'running'; next.startedAt = now; next.attempts += 1;\n    return { ...next };\n  }\n  complete(jobId: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'running') throw new Error('not running');\n    job.status = 'completed'; job.completedAt = now;\n    return { ...job };\n  }\n  fail(jobId: string, errorMessage: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'running') throw new Error('not running');\n    job.error = errorMessage;\n    if (job.attempts < job.maxAttempts) {\n      // BUG: flat baseBackoffMs instead of exponential 2^(attempts-1)\n      job.status = 'queued';\n      job.nextEligibleAt = now + job.baseBackoffMs;\n      return { ...job };\n    }\n    job.status = job.maxAttempts > 1 ? 'dead_letter' : 'failed';\n    job.completedAt = now;\n    return { ...job };\n  }\n  getDeadLetterJobs(): JobRecord[] { return this.listByStatus('dead_letter'); }\n  requeueDeadLetter(jobId: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'dead_letter') throw new Error('not dlq');\n    job.status = 'queued'; job.attempts = 0; job.error = undefined; job.nextEligibleAt = now;\n    return { ...job };\n  }\n  getJob(jobId: string) { const j = this.jobs.get(jobId); return j ? { ...j } : undefined; }\n  listByStatus(status: JobStatus) { return Array.from(this.jobs.values()).filter((j) => j.status === status).map((j) => ({ ...j })); }\n}"
+      },
+      {
+        "id": "MUT-003-B",
+        "label": "claimNext ignores nextEligibleAt backoff barrier",
+        "faultCategory": "Invariant Bypass",
+        "description": "Claims queued jobs immediately regardless of their scheduled nextEligibleAt timestamp.",
+        "mutatedCode": "export type JobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'dead_letter';\nexport interface JobInput { id: string; type: string; priority: number; payload?: Record<string, unknown>; maxAttempts?: number; baseBackoffMs?: number; idempotencyKey?: string; }\nexport interface JobRecord { id: string; type: string; priority: number; payload: Record<string, unknown>; status: JobStatus; enqueuedAt: number; startedAt?: number; completedAt?: number; error?: string; attempts: number; maxAttempts: number; baseBackoffMs: number; nextEligibleAt: number; idempotencyKey?: string; }\nexport class PriorityTaskQueue {\n  private jobs: Map<string, JobRecord> = new Map();\n  private idempotencyIndex: Map<string, string> = new Map();\n  private sequence = 0;\n  private maxConcurrent: number;\n  constructor(maxConcurrent = 2) {\n    if (!Number.isInteger(maxConcurrent) || maxConcurrent < 1) throw new Error('bad maxConcurrent');\n    this.maxConcurrent = maxConcurrent;\n  }\n  enqueue(input: JobInput, now = Date.now()): JobRecord {\n    if (input.idempotencyKey && this.idempotencyIndex.has(input.idempotencyKey)) {\n      const existing = this.jobs.get(this.idempotencyIndex.get(input.idempotencyKey)!);\n      if (existing && existing.status !== 'dead_letter') return { ...existing };\n    }\n    if (!input.id || this.jobs.has(input.id)) throw new Error('dup');\n    const record: JobRecord = {\n      id: input.id, type: input.type, priority: input.priority, payload: input.payload ? { ...input.payload } : {},\n      status: 'queued', enqueuedAt: now + this.sequence * 0.0001, attempts: 0,\n      maxAttempts: input.maxAttempts ?? 1, baseBackoffMs: input.baseBackoffMs ?? 1000,\n      nextEligibleAt: now, idempotencyKey: input.idempotencyKey,\n    };\n    this.sequence += 1;\n    this.jobs.set(record.id, record);\n    if (input.idempotencyKey) this.idempotencyIndex.set(input.idempotencyKey, record.id);\n    return { ...record };\n  }\n  claimNext(now = Date.now()): JobRecord | null {\n    if (this.listByStatus('running').length >= this.maxConcurrent) return null;\n    // BUG: forgets nextEligibleAt <= now filter\n    const eligible = Array.from(this.jobs.values()).filter((j) => j.status === 'queued');\n    if (eligible.length === 0) return null;\n    eligible.sort((a, b) => (b.priority !== a.priority ? b.priority - a.priority : a.enqueuedAt - b.enqueuedAt));\n    const next = this.jobs.get(eligible[0].id)!;\n    next.status = 'running'; next.startedAt = now; next.attempts += 1;\n    return { ...next };\n  }\n  complete(jobId: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'running') throw new Error('not running');\n    job.status = 'completed'; job.completedAt = now;\n    return { ...job };\n  }\n  fail(jobId: string, errorMessage: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'running') throw new Error('not running');\n    job.error = errorMessage;\n    if (job.attempts < job.maxAttempts) {\n      job.status = 'queued';\n      job.nextEligibleAt = now + job.baseBackoffMs * Math.pow(2, job.attempts - 1);\n      return { ...job };\n    }\n    job.status = job.maxAttempts > 1 ? 'dead_letter' : 'failed';\n    job.completedAt = now;\n    return { ...job };\n  }\n  getDeadLetterJobs(): JobRecord[] { return this.listByStatus('dead_letter'); }\n  requeueDeadLetter(jobId: string, now = Date.now()): JobRecord {\n    const job = this.jobs.get(jobId);\n    if (!job || job.status !== 'dead_letter') throw new Error('not dlq');\n    job.status = 'queued'; job.attempts = 0; job.error = undefined; job.nextEligibleAt = now;\n    return { ...job };\n  }\n  getJob(jobId: string) { const j = this.jobs.get(jobId); return j ? { ...j } : undefined; }\n  listByStatus(status: JobStatus) { return Array.from(this.jobs.values()).filter((j) => j.status === status).map((j) => ({ ...j })); }\n}"
+      }
+    ],
+    "lastValidation": {
+      "packageId": "PKG-003",
+      "validatedAt": "2026-12-06T15:21:37.147Z",
+      "overallPassed": true,
+      "gatesPassed": 5,
+      "totalGates": 5,
+      "totalDurationMs": 45,
+      "gates": [
+        {
+          "id": "baseline_regression",
+          "label": "Baseline Repository Healthy",
+          "expected": "Existing regression suite passes on base snapshot",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 5.5
+        },
+        {
+          "id": "fail_to_pass",
+          "label": "Fail-to-Pass Verification",
+          "expected": "New feature tests fail against unmodified base snapshot",
+          "passed": true,
+          "detail": "Confirmed missing feature (2/3 failed on base)",
+          "durationMs": 8
+        },
+        {
+          "id": "reference_feature",
+          "label": "Reference Solvability",
+          "expected": "Reference implementation passes all feature tests",
+          "passed": true,
+          "detail": "3/3 feature tests passed",
+          "durationMs": 10.7
+        },
+        {
+          "id": "reference_regression",
+          "label": "Regression Protection",
+          "expected": "Reference implementation preserves all existing behaviors",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 6.6
+        },
+        {
+          "id": "mutation_killing",
+          "label": "Fault-Detection Strength",
+          "expected": "Feature tests catch every injected behavioral mutant",
+          "passed": true,
+          "detail": "2/2 behavioral mutants killed",
+          "durationMs": 14
+        }
+      ],
+      "baselineRegressionSuite": {
+        "suiteName": "Baseline Regression Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 5.5,
+        "cases": [
+          {
+            "name": "claims highest priority jobs first with FIFO tie breaking",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "enforces maxConcurrent running limit until jobs complete",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "tracks failure state and rejects duplicate IDs",
+            "passed": true,
+            "durationMs": 0.4
+          }
+        ]
+      },
+      "failToPassSuite": {
+        "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+        "passed": false,
+        "total": 3,
+        "passedCount": 1,
+        "failedCount": 2,
+        "durationMs": 8,
+        "cases": [
+          {
+            "name": "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
+            "passed": false,
+            "durationMs": 0.8,
+            "error": "Expected 1, received undefined"
+          },
+          {
+            "name": "skips backed-off high-priority job so lower-priority ready job can execute",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter",
+            "passed": false,
+            "durationMs": 0.6,
+            "error": "Expected \"ord-1\", received \"ord-2\""
+          }
+        ]
+      },
+      "referenceFeatureSuite": {
+        "suiteName": "Reference Feature Test Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 10.7,
+        "cases": [
+          {
+            "name": "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
+            "passed": true,
+            "durationMs": 0.6
+          },
+          {
+            "name": "skips backed-off high-priority job so lower-priority ready job can execute",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter",
+            "passed": true,
+            "durationMs": 0.6
+          }
+        ]
+      },
+      "referenceRegressionSuite": {
+        "suiteName": "Reference Regression Guard Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 6.6,
+        "cases": [
+          {
+            "name": "claims highest priority jobs first with FIFO tie breaking",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "enforces maxConcurrent running limit until jobs complete",
+            "passed": true,
+            "durationMs": 0.5
+          },
+          {
+            "name": "tracks failure state and rejects duplicate IDs",
+            "passed": true,
+            "durationMs": 0.4
+          }
+        ]
+      },
+      "mutantResults": [
+        {
+          "mutantId": "MUT-003-A",
+          "label": "Uses linear backoff instead of exponential backoff",
+          "faultCategory": "Timing Formula Defect",
+          "description": "Computes delay as baseBackoffMs * attempts rather than baseBackoffMs * 2^(attempts - 1), causing early claim on retry 2+.",
+          "killed": true,
+          "failedTests": [
+            "applies exponential backoff delays and quarantines into dead_letter after maxAttempts"
+          ],
+          "durationMs": 6.5
+        },
+        {
+          "mutantId": "MUT-003-B",
+          "label": "claimNext ignores nextEligibleAt backoff barrier",
+          "faultCategory": "Invariant Bypass",
+          "description": "Claims queued jobs immediately regardless of their scheduled nextEligibleAt timestamp.",
+          "killed": true,
+          "failedTests": [
+            "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
+            "skips backed-off high-priority job so lower-priority ready job can execute"
+          ],
+          "durationMs": 7.5
+        }
+      ]
+    }
+  },
+  "repositorySnapshot": {
+    "slug": "task-queue",
+    "versionTag": "v2.1.0",
+    "commitSha": "7c1e904",
+    "entryFile": "src/queue.ts",
+    "regressionTestPath": "tests/queue.regression.test.ts"
+  }
+}

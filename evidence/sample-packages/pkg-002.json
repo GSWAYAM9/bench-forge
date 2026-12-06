@@ -1,0 +1,259 @@
+{
+  "schemaVersion": "1.0.0",
+  "exportedAt": "2026-12-06T15:21:37.102Z",
+  "taskPackage": {
+    "id": "PKG-002",
+    "title": "Multi-SKU Bundle Pricing with Optimal Conflict Resolution",
+    "repoId": "repo-cart-core",
+    "repoSlug": "cart-core",
+    "baseVersionTag": "v1.4.2",
+    "baseCommitSha": "a8f3d21",
+    "variationAxis": "Conflict Resolution & Precedence",
+    "difficulty": "Advanced",
+    "createdAt": "2026-11-18T16:05:00Z",
+    "origin": "Sample",
+    "targetFile": "src/cart.ts",
+    "behavioralTags": [
+      "bundle-allocation",
+      "exclusive-unit-consumption",
+      "optimal-savings-search",
+      "deterministic-tiebreak"
+    ],
+    "requirements": {
+      "overview": "Add multi-SKU bundle pricing to ShoppingCart where each individual unit in the cart may participate in at most one bundle application, and overlapping bundles must resolve to maximize total customer savings.",
+      "functionalRules": [
+        "Add registerBundle(bundle: BundleRule) where BundleRule specifies id, requiredSkus (map of sku -> required quantity), and bundleDiscountCents (savings per matched bundle instance).",
+        "Each unit of an SKU in the cart can only be consumed once across all applied bundles; a single bundle may be applied multiple times if sufficient units exist.",
+        "When two or more bundles compete for the same SKU units, the cart must select the combination of bundle applications that maximizes total discountCents (not naive registration-order matching).",
+        "Add getAppliedBundles() returning sorted list of { bundleId: string; count: number; totalSavingsCents: number }, using lexicographical bundleId order as deterministic tie-breaker when total savings are equal.",
+        "Integrate total bundle savings into getSummary().discountCents before tax computation."
+      ],
+      "edgeCases": [
+        "Two smaller non-overlapping bundles yielding higher combined savings than one larger overlapping bundle must be chosen over a greedy single-bundle pick.",
+        "If a bundle requires 2 units of SKU A and 1 of SKU B, having 3 A and 2 B allows only 1 instance of that bundle.",
+        "Empty bundle rules or non-positive bundleDiscountCents must throw during registration."
+      ],
+      "acceptanceCriteria": [
+        "All existing ShoppingCart regression tests continue passing with zero bundle rules registered.",
+        "Overlapping bundle conflict scenarios always achieve the mathematical maximum savings without double-counting any SKU unit."
+      ],
+      "outOfScope": [
+        "Combining percentage promo codes with bundle discounts in the same cart",
+        "Category-wildcard bundle definitions"
+      ]
+    },
+    "referenceImplementation": "export interface CartItem {\n  sku: string;\n  name: string;\n  category: string;\n  unitPriceCents: number;\n  quantity: number;\n}\n\nexport interface BundleRule {\n  id: string;\n  requiredSkus: Record<string, number>;\n  bundleDiscountCents: number;\n}\n\nexport interface AppliedBundle {\n  bundleId: string;\n  count: number;\n  totalSavingsCents: number;\n}\n\nexport interface CartSummary {\n  subtotalCents: number;\n  discountCents: number;\n  taxCents: number;\n  totalCents: number;\n  itemCount: number;\n}\n\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private bundles: BundleRule[] = [];\n\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) {\n      throw new Error('Tax rate must be between 0 and 0.5');\n    }\n    this.taxRate = taxRate;\n  }\n\n  registerBundle(bundle: BundleRule): void {\n    if (!bundle.id.trim()) {\n      throw new Error('Bundle id is required');\n    }\n    const entries = Object.entries(bundle.requiredSkus);\n    if (entries.length === 0) {\n      throw new Error('Bundle must require at least one SKU');\n    }\n    for (const [, qty] of entries) {\n      if (!Number.isInteger(qty) || qty <= 0) {\n        throw new Error('Bundle SKU quantities must be positive integers');\n      }\n    }\n    if (!Number.isInteger(bundle.bundleDiscountCents) || bundle.bundleDiscountCents <= 0) {\n      throw new Error('Bundle discount must be a positive integer in cents');\n    }\n    this.bundles = this.bundles.filter((b) => b.id !== bundle.id);\n    this.bundles.push({\n      id: bundle.id,\n      requiredSkus: { ...bundle.requiredSkus },\n      bundleDiscountCents: bundle.bundleDiscountCents,\n    });\n    this.bundles.sort((a, b) => a.id.localeCompare(b.id));\n  }\n\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) {\n      throw new Error('Unit price must be a non-negative integer in cents');\n    }\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) {\n      throw new Error('Quantity must be a positive integer');\n    }\n    const existing = this.items.get(item.sku);\n    if (existing) {\n      existing.quantity += item.quantity;\n    } else {\n      this.items.set(item.sku, { ...item });\n    }\n  }\n\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) {\n      throw new Error(`Item ${sku} not found in cart`);\n    }\n    if (!Number.isInteger(quantity) || quantity < 0) {\n      throw new Error('Quantity must be a non-negative integer');\n    }\n    if (quantity === 0) {\n      this.items.delete(sku);\n      return;\n    }\n    this.items.get(sku)!.quantity = quantity;\n  }\n\n  removeItem(sku: string): boolean {\n    return this.items.delete(sku);\n  }\n\n  getItems(): CartItem[] {\n    return Array.from(this.items.values()).map((item) => ({ ...item }));\n  }\n\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) {\n      total += item.unitPriceCents * item.quantity;\n    }\n    return total;\n  }\n\n  getAppliedBundles(): AppliedBundle[] {\n    if (this.bundles.length === 0 || this.items.size === 0) {\n      return [];\n    }\n    const stock: Record<string, number> = {};\n    for (const item of this.items.values()) {\n      stock[item.sku] = item.quantity;\n    }\n\n    const applicable = this.bundles.filter((b) =>\n      Object.entries(b.requiredSkus).every(([sku, qty]) => (stock[sku] ?? 0) >= qty),\n    );\n    if (applicable.length === 0) {\n      return [];\n    }\n\n    let bestSavings = 0;\n    let bestCounts: number[] = applicable.map(() => 0);\n\n    const search = (idx: number, currentSavings: number, counts: number[]) => {\n      if (idx === applicable.length) {\n        if (currentSavings > bestSavings) {\n          bestSavings = currentSavings;\n          bestCounts = [...counts];\n        } else if (currentSavings === bestSavings && currentSavings > 0) {\n          const curKey = counts\n            .map((c, i) => (c > 0 ? `${applicable[i].id}:${c}` : ''))\n            .filter(Boolean)\n            .join(',');\n          const bestKey = bestCounts\n            .map((c, i) => (c > 0 ? `${applicable[i].id}:${c}` : ''))\n            .filter(Boolean)\n            .join(',');\n          if (bestKey === '' || curKey.localeCompare(bestKey) < 0) {\n            bestCounts = [...counts];\n          }\n        }\n        return;\n      }\n\n      const rule = applicable[idx];\n      let maxApps = Infinity;\n      for (const [sku, qty] of Object.entries(rule.requiredSkus)) {\n        maxApps = Math.min(maxApps, Math.floor((stock[sku] ?? 0) / qty));\n      }\n\n      for (let take = maxApps; take >= 0; take--) {\n        for (const [sku, qty] of Object.entries(rule.requiredSkus)) {\n          stock[sku] -= qty * take;\n        }\n        counts[idx] = take;\n        search(idx + 1, currentSavings + take * rule.bundleDiscountCents, counts);\n        for (const [sku, qty] of Object.entries(rule.requiredSkus)) {\n          stock[sku] += qty * take;\n        }\n      }\n      counts[idx] = 0;\n    };\n\n    search(0, 0, applicable.map(() => 0));\n\n    const result: AppliedBundle[] = [];\n    for (let i = 0; i < applicable.length; i++) {\n      if (bestCounts[i] > 0) {\n        result.push({\n          bundleId: applicable[i].id,\n          count: bestCounts[i],\n          totalSavingsCents: bestCounts[i] * applicable[i].bundleDiscountCents,\n        });\n      }\n    }\n    return result;\n  }\n\n  getSummary(): CartSummary {\n    const subtotalCents = this.getSubtotalCents();\n    const rawDiscount = this.getAppliedBundles().reduce((sum, b) => sum + b.totalSavingsCents, 0);\n    const discountCents = Math.min(rawDiscount, subtotalCents);\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce(\n      (sum, item) => sum + item.quantity,\n      0,\n    );\n    return {\n      subtotalCents,\n      discountCents,\n      taxCents,\n      totalCents: taxableCents + taxCents,\n      itemCount,\n    };\n  }\n}\n",
+    "featureTests": "import { ShoppingCart } from '../src/cart';\n\ntest('selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher', () => {\n  const cart = new ShoppingCart(0);\n  // Large bundle uses A+B+C for $10 off; smaller bundles A+B ($7) and C+D ($6) yield $13 total.\n  cart.registerBundle({ id: 'BIG-ABC', requiredSkus: { A: 1, B: 1, C: 1 }, bundleDiscountCents: 1000 });\n  cart.registerBundle({ id: 'PAIR-AB', requiredSkus: { A: 1, B: 1 }, bundleDiscountCents: 700 });\n  cart.registerBundle({ id: 'PAIR-CD', requiredSkus: { C: 1, D: 1 }, bundleDiscountCents: 600 });\n\n  cart.addItem({ sku: 'A', name: 'Item A', category: 'kit', unitPriceCents: 2000, quantity: 1 });\n  cart.addItem({ sku: 'B', name: 'Item B', category: 'kit', unitPriceCents: 2000, quantity: 1 });\n  cart.addItem({ sku: 'C', name: 'Item C', category: 'kit', unitPriceCents: 2000, quantity: 1 });\n  cart.addItem({ sku: 'D', name: 'Item D', category: 'kit', unitPriceCents: 2000, quantity: 1 });\n\n  const applied = cart.getAppliedBundles();\n  assert.equal(cart.getSummary().discountCents, 1300);\n  assert.equal(applied.length, 2);\n  assert.equal(applied[0].bundleId, 'PAIR-AB');\n  assert.equal(applied[1].bundleId, 'PAIR-CD');\n});\n\ntest('prevents double-counting a single shared SKU across overlapping bundles', () => {\n  const cart = new ShoppingCart(0);\n  cart.registerBundle({ id: 'B1', requiredSkus: { CAMERA: 1, LENS: 1 }, bundleDiscountCents: 1500 });\n  cart.registerBundle({ id: 'B2', requiredSkus: { CAMERA: 1, BAG: 1 }, bundleDiscountCents: 1200 });\n\n  cart.addItem({ sku: 'CAMERA', name: 'Body', category: 'photo', unitPriceCents: 80000, quantity: 1 });\n  cart.addItem({ sku: 'LENS', name: '50mm', category: 'photo', unitPriceCents: 20000, quantity: 1 });\n  cart.addItem({ sku: 'BAG', name: 'Sling', category: 'photo', unitPriceCents: 10000, quantity: 1 });\n\n  const applied = cart.getAppliedBundles();\n  assert.equal(applied.length, 1);\n  assert.equal(applied[0].bundleId, 'B1');\n  assert.equal(cart.getSummary().discountCents, 1500);\n});\n\ntest('applies multiple instances of a bundle proportionally to bottleneck SKU quantity', () => {\n  const cart = new ShoppingCart(0.1);\n  cart.registerBundle({ id: 'MULTI', requiredSkus: { X: 2, Y: 1 }, bundleDiscountCents: 500 });\n\n  cart.addItem({ sku: 'X', name: 'Bolt', category: 'hw', unitPriceCents: 400, quantity: 5 });\n  cart.addItem({ sku: 'Y', name: 'Nut', category: 'hw', unitPriceCents: 200, quantity: 3 });\n\n  const applied = cart.getAppliedBundles();\n  assert.equal(applied[0].count, 2);\n  assert.equal(applied[0].totalSavingsCents, 1000);\n  assert.equal(cart.getSummary().taxCents, 160);\n});\n\ntest('rejects invalid empty or non-positive bundle rules', () => {\n  const cart = new ShoppingCart(0);\n  assert.throws(() => cart.registerBundle({ id: 'EMPTY', requiredSkus: {}, bundleDiscountCents: 500 }));\n  assert.throws(() => cart.registerBundle({ id: 'NEG', requiredSkus: { A: 1 }, bundleDiscountCents: 0 }));\n});\n",
+    "mutants": [
+      {
+        "id": "MUT-002-A",
+        "label": "Greedy single-pass by largest individual bundle discount",
+        "faultCategory": "Suboptimal Conflict Resolution",
+        "description": "Picks the highest single-bundle discount greedily instead of searching combinations, losing savings on split bundles.",
+        "mutatedCode": "export interface CartItem { sku: string; name: string; category: string; unitPriceCents: number; quantity: number; }\nexport interface BundleRule { id: string; requiredSkus: Record<string, number>; bundleDiscountCents: number; }\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private bundles: BundleRule[] = [];\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) throw new Error('Tax rate must be between 0 and 0.5');\n    this.taxRate = taxRate;\n  }\n  registerBundle(bundle: BundleRule): void {\n    if (!bundle.id.trim() || Object.keys(bundle.requiredSkus).length === 0 || bundle.bundleDiscountCents <= 0) throw new Error('invalid');\n    this.bundles.push({ ...bundle, requiredSkus: { ...bundle.requiredSkus } });\n  }\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) throw new Error('bad price');\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('bad qty');\n    const existing = this.items.get(item.sku);\n    if (existing) existing.quantity += item.quantity; else this.items.set(item.sku, { ...item });\n  }\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) throw new Error('missing');\n    if (!Number.isInteger(quantity) || quantity < 0) throw new Error('bad qty');\n    if (quantity === 0) { this.items.delete(sku); return; }\n    this.items.get(sku)!.quantity = quantity;\n  }\n  removeItem(sku: string): boolean { return this.items.delete(sku); }\n  getItems(): CartItem[] { return Array.from(this.items.values()).map((i) => ({ ...i })); }\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) total += item.unitPriceCents * item.quantity;\n    return total;\n  }\n  getAppliedBundles() {\n    const stock: Record<string, number> = {};\n    for (const item of this.items.values()) stock[item.sku] = item.quantity;\n    // BUG: greedy pick by single-bundle discount misses optimal pair combination\n    const sorted = [...this.bundles].sort((a, b) => b.bundleDiscountCents - a.bundleDiscountCents);\n    const out: Array<{ bundleId: string; count: number; totalSavingsCents: number }> = [];\n    for (const rule of sorted) {\n      let maxApps = Infinity;\n      for (const [sku, qty] of Object.entries(rule.requiredSkus)) {\n        maxApps = Math.min(maxApps, Math.floor((stock[sku] ?? 0) / qty));\n      }\n      if (maxApps > 0 && Number.isFinite(maxApps)) {\n        for (const [sku, qty] of Object.entries(rule.requiredSkus)) stock[sku] -= qty * maxApps;\n        out.push({ bundleId: rule.id, count: maxApps, totalSavingsCents: maxApps * rule.bundleDiscountCents });\n      }\n    }\n    return out;\n  }\n  getSummary() {\n    const subtotalCents = this.getSubtotalCents();\n    const discountCents = Math.min(this.getAppliedBundles().reduce((s, b) => s + b.totalSavingsCents, 0), subtotalCents);\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce((s, i) => s + i.quantity, 0);\n    return { subtotalCents, discountCents, taxCents, totalCents: taxableCents + taxCents, itemCount };\n  }\n}"
+      },
+      {
+        "id": "MUT-002-B",
+        "label": "Double-counts shared SKU units across bundles",
+        "faultCategory": "Exclusive Unit Violation",
+        "description": "Evaluates each registered bundle independently against original cart stock without deducting consumed SKU units.",
+        "mutatedCode": "export interface CartItem { sku: string; name: string; category: string; unitPriceCents: number; quantity: number; }\nexport interface BundleRule { id: string; requiredSkus: Record<string, number>; bundleDiscountCents: number; }\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private bundles: BundleRule[] = [];\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) throw new Error('Tax rate must be between 0 and 0.5');\n    this.taxRate = taxRate;\n  }\n  registerBundle(bundle: BundleRule): void {\n    if (!bundle.id.trim() || Object.keys(bundle.requiredSkus).length === 0 || bundle.bundleDiscountCents <= 0) throw new Error('invalid');\n    this.bundles.push({ ...bundle, requiredSkus: { ...bundle.requiredSkus } });\n  }\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) throw new Error('bad price');\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('bad qty');\n    const existing = this.items.get(item.sku);\n    if (existing) existing.quantity += item.quantity; else this.items.set(item.sku, { ...item });\n  }\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) throw new Error('missing');\n    if (!Number.isInteger(quantity) || quantity < 0) throw new Error('bad qty');\n    if (quantity === 0) { this.items.delete(sku); return; }\n    this.items.get(sku)!.quantity = quantity;\n  }\n  removeItem(sku: string): boolean { return this.items.delete(sku); }\n  getItems(): CartItem[] { return Array.from(this.items.values()).map((i) => ({ ...i })); }\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) total += item.unitPriceCents * item.quantity;\n    return total;\n  }\n  getAppliedBundles() {\n    const out: Array<{ bundleId: string; count: number; totalSavingsCents: number }> = [];\n    for (const rule of this.bundles) {\n      let maxApps = Infinity;\n      for (const [sku, qty] of Object.entries(rule.requiredSkus)) {\n        const have = this.items.get(sku)?.quantity ?? 0;\n        maxApps = Math.min(maxApps, Math.floor(have / qty));\n      }\n      // BUG: never deducts units from stock, so overlapping bundles reuse the same CAMERA unit\n      if (maxApps > 0 && Number.isFinite(maxApps)) {\n        out.push({ bundleId: rule.id, count: maxApps, totalSavingsCents: maxApps * rule.bundleDiscountCents });\n      }\n    }\n    return out;\n  }\n  getSummary() {\n    const subtotalCents = this.getSubtotalCents();\n    const discountCents = Math.min(this.getAppliedBundles().reduce((s, b) => s + b.totalSavingsCents, 0), subtotalCents);\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce((s, i) => s + i.quantity, 0);\n    return { subtotalCents, discountCents, taxCents, totalCents: taxableCents + taxCents, itemCount };\n  }\n}"
+      }
+    ],
+    "lastValidation": {
+      "packageId": "PKG-002",
+      "validatedAt": "2026-12-06T15:21:37.102Z",
+      "overallPassed": true,
+      "gatesPassed": 5,
+      "totalGates": 5,
+      "totalDurationMs": 45.8,
+      "gates": [
+        {
+          "id": "baseline_regression",
+          "label": "Baseline Repository Healthy",
+          "expected": "Existing regression suite passes on base snapshot",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 5.3
+        },
+        {
+          "id": "fail_to_pass",
+          "label": "Fail-to-Pass Verification",
+          "expected": "New feature tests fail against unmodified base snapshot",
+          "passed": true,
+          "detail": "Confirmed missing feature (3/4 failed on base)",
+          "durationMs": 6.5
+        },
+        {
+          "id": "reference_feature",
+          "label": "Reference Solvability",
+          "expected": "Reference implementation passes all feature tests",
+          "passed": true,
+          "detail": "4/4 feature tests passed",
+          "durationMs": 13.7
+        },
+        {
+          "id": "reference_regression",
+          "label": "Regression Protection",
+          "expected": "Reference implementation preserves all existing behaviors",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 5.9
+        },
+        {
+          "id": "mutation_killing",
+          "label": "Fault-Detection Strength",
+          "expected": "Feature tests catch every injected behavioral mutant",
+          "passed": true,
+          "detail": "2/2 behavioral mutants killed",
+          "durationMs": 14.4
+        }
+      ],
+      "baselineRegressionSuite": {
+        "suiteName": "Baseline Regression Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 5.3,
+        "cases": [
+          {
+            "name": "calculates subtotal, tax, and total for multiple items",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "merges quantities when adding duplicate SKU and removes on zero update",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "rejects invalid unit prices, quantities, and tax rates",
+            "passed": true,
+            "durationMs": 0.3
+          }
+        ]
+      },
+      "failToPassSuite": {
+        "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+        "passed": false,
+        "total": 4,
+        "passedCount": 1,
+        "failedCount": 3,
+        "durationMs": 6.5,
+        "cases": [
+          {
+            "name": "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
+            "passed": false,
+            "durationMs": 0.4,
+            "error": "TypeError: cart.registerBundle is not a function"
+          },
+          {
+            "name": "prevents double-counting a single shared SKU across overlapping bundles",
+            "passed": false,
+            "durationMs": 0.3,
+            "error": "TypeError: cart.registerBundle is not a function"
+          },
+          {
+            "name": "applies multiple instances of a bundle proportionally to bottleneck SKU quantity",
+            "passed": false,
+            "durationMs": 0.3,
+            "error": "TypeError: cart.registerBundle is not a function"
+          },
+          {
+            "name": "rejects invalid empty or non-positive bundle rules",
+            "passed": true,
+            "durationMs": 0.2
+          }
+        ]
+      },
+      "referenceFeatureSuite": {
+        "suiteName": "Reference Feature Test Suite",
+        "passed": true,
+        "total": 4,
+        "passedCount": 4,
+        "failedCount": 0,
+        "durationMs": 13.7,
+        "cases": [
+          {
+            "name": "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
+            "passed": true,
+            "durationMs": 6
+          },
+          {
+            "name": "prevents double-counting a single shared SKU across overlapping bundles",
+            "passed": true,
+            "durationMs": 0.5
+          },
+          {
+            "name": "applies multiple instances of a bundle proportionally to bottleneck SKU quantity",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "rejects invalid empty or non-positive bundle rules",
+            "passed": true,
+            "durationMs": 0.3
+          }
+        ]
+      },
+      "referenceRegressionSuite": {
+        "suiteName": "Reference Regression Guard Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 5.9,
+        "cases": [
+          {
+            "name": "calculates subtotal, tax, and total for multiple items",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "merges quantities when adding duplicate SKU and removes on zero update",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "rejects invalid unit prices, quantities, and tax rates",
+            "passed": true,
+            "durationMs": 0.3
+          }
+        ]
+      },
+      "mutantResults": [
+        {
+          "mutantId": "MUT-002-A",
+          "label": "Greedy single-pass by largest individual bundle discount",
+          "faultCategory": "Suboptimal Conflict Resolution",
+          "description": "Picks the highest single-bundle discount greedily instead of searching combinations, losing savings on split bundles.",
+          "killed": true,
+          "failedTests": [
+            "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher"
+          ],
+          "durationMs": 6.2
+        },
+        {
+          "mutantId": "MUT-002-B",
+          "label": "Double-counts shared SKU units across bundles",
+          "faultCategory": "Exclusive Unit Violation",
+          "description": "Evaluates each registered bundle independently against original cart stock without deducting consumed SKU units.",
+          "killed": true,
+          "failedTests": [
+            "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
+            "prevents double-counting a single shared SKU across overlapping bundles"
+          ],
+          "durationMs": 8.2
+        }
+      ]
+    }
+  },
+  "repositorySnapshot": {
+    "slug": "cart-core",
+    "versionTag": "v1.4.2",
+    "commitSha": "a8f3d21",
+    "entryFile": "src/cart.ts",
+    "regressionTestPath": "tests/cart.regression.test.ts"
+  }
+}

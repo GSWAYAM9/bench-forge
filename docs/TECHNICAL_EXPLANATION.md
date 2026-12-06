@@ -1,0 +1,7 @@
+# Technical explanation
+
+BenchForge is a small coding-benchmark factory for TypeScript repositories. A user pins a repository snapshot, chooses a behavioral variation axis, and optionally supplies a feature directive. Gemini returns a structured package containing requirements, a reference implementation, executable feature tests, and behavioral mutants. The server then runs five checks: the baseline regression suite must pass; the new tests must fail on the original code; the reference must pass new and old tests; and the feature tests must kill each mutant.
+
+The five checks make task quality observable instead of trusting a generated description. The package records the repository tag and commit, and the UI exposes per-case results, timings, candidate evaluation, and JSON export. Four curated packages demonstrate different behavioral areas: eligibility thresholds, conflicting bundle rules, queue lifecycle behavior, and quota accounting. Pairwise behavioral distance provides a lightweight signal for whether tasks differ in logic rather than names.
+
+The current demo uses three small synthetic TypeScript fixtures because the organizer-provided repository and interface were not present in this workspace. Live synthesis uses Gemini and needs `GEMINI_API_KEY`; seeded examples and their validation evidence work without it. The prototype is limited to synchronous pure-logic TypeScript. Its Node VM runner is not a hardened hostile-code sandbox, and generated benchmark packages still benefit from human review for ambiguity and leakage.

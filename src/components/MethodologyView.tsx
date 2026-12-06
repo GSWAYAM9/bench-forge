@@ -101,14 +101,14 @@ export function MethodologyView() {
         <ul className="space-y-2.5 list-disc list-inside text-sm text-slate-700 leading-relaxed">
           <li>
             TypeScript modules are transpiled in-memory via <span className="font-mono text-xs">esbuild</span>{' '}
-            and executed inside an isolated Node <span className="font-mono text-xs">vm.Context</span>{' '}
-            with zero shell spawning and zero disk writes.
+            and executed inside a Node <span className="font-mono text-xs">vm.Context</span>{' '}
+            runner with no shell spawning or disk writes by the test harness. Node VM is not a hardened
+            security boundary for hostile code.
           </li>
           <li>
-            Virtual module resolution blocks all host built-ins (<span className="font-mono text-xs">fs</span>,{' '}
-            <span className="font-mono text-xs">child_process</span>, network modules) and enforces a
-            strict <span className="font-mono text-xs">1200ms</span> timeout per test case to defeat
-            infinite loops.
+            Virtual module resolution rejects imports outside the supplied virtual files and enforces a
+            <span className="font-mono text-xs"> 1200ms</span> timeout per test case. Use disposable OS or
+            container isolation before running untrusted submissions in a public service.
           </li>
           <li>
             Gemini synthesis uses structured JSON schemas and caps automated sandbox-guided repair
@@ -124,7 +124,7 @@ export function MethodologyView() {
         </h2>
         <ul className="space-y-2.5 list-disc list-inside text-sm text-slate-700 leading-relaxed">
           <li>
-            <span className="font-medium text-slate-900">Single-process TypeScript scope:</span>{' '}
+            <span className="font-medium text-slate-900">Prototype execution scope:</span>{' '}
             The in-memory VM sandbox targets deterministic, pure-logic TypeScript modules. Multi-service
             architectures, native binaries, database migrations, or asynchronous network I/O require
             containerized runners (e.g., ephemeral Docker/Firecracker sandboxes).

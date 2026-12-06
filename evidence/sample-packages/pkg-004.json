@@ -1,0 +1,259 @@
+{
+  "schemaVersion": "1.0.0",
+  "exportedAt": "2026-12-06T15:21:37.198Z",
+  "taskPackage": {
+    "id": "PKG-004",
+    "title": "Weighted Cost Limits & Burst Reserve Allowance",
+    "repoId": "repo-rate-guard",
+    "repoSlug": "rate-guard",
+    "baseVersionTag": "v0.9.5",
+    "baseCommitSha": "e4b2a19",
+    "variationAxis": "Quota & Burst Invariants",
+    "difficulty": "Standard",
+    "createdAt": "2026-11-19T13:45:00Z",
+    "origin": "Sample",
+    "targetFile": "src/limiter.ts",
+    "behavioralTags": [
+      "weighted-cost",
+      "burst-reserve",
+      "atomic-rejection",
+      "tenant-override"
+    ],
+    "requirements": {
+      "overview": "Enhance RateLimiter with weighted endpoint request costs, per-tenant burst reserve pools that absorb temporary traffic spikes without violating atomic rejection semantics, and tier overrides.",
+      "functionalRules": [
+        "Extend LimiterConfig with optional burstReserve (default 0) and support setTenantOverride(tenantId, override: { maxRequests: number; burstReserve?: number }).",
+        "Extend check(tenantId, nowMs, cost = 1) so heavy endpoints can consume multiple quota units atomically. Non-integer or <= 0 cost must throw.",
+        "Consume from base maxRequests first; only draw from burstReserve when remaining base quota is insufficient for the request cost.",
+        "Atomic rejection: if combined remaining base + burstReserve is less than cost, reject the request without deducting any base or burst units.",
+        "Return burstRemaining and usedBurst in RateLimitDecision while keeping existing allowed, remaining (base remaining), and resetAtMs fields backward compatible."
+      ],
+      "edgeCases": [
+        "A request costing 4 units when base remaining is 2 and burst remaining is 3 must succeed, leaving base remaining=0 and burstRemaining=1.",
+        "A request costing 5 units when base remaining is 2 and burst remaining is 2 must fail atomically, leaving base remaining=2 and burstRemaining=2 untouched.",
+        "Window rollover resets both base usage and burst usage cleanly."
+      ],
+      "acceptanceCriteria": [
+        "All existing RateLimiter regression tests pass with default cost=1 and burstReserve=0.",
+        "Tenant overrides isolate custom limits without altering global defaults for other tenants."
+      ],
+      "outOfScope": [
+        "Distributed Redis token synchronization",
+        "Sliding sub-window interpolation"
+      ]
+    },
+    "referenceImplementation": "export interface RateLimitDecision {\n  allowed: boolean;\n  remaining: number;\n  resetAtMs: number;\n  burstRemaining: number;\n  usedBurst: number;\n}\n\nexport interface LimiterConfig {\n  windowMs: number;\n  maxRequests: number;\n  burstReserve?: number;\n}\n\nexport interface TenantOverride {\n  maxRequests: number;\n  burstReserve?: number;\n}\n\ninterface TenantWindow {\n  windowStartMs: number;\n  usedBase: number;\n  usedBurst: number;\n}\n\nexport class RateLimiter {\n  private config: { windowMs: number; maxRequests: number; burstReserve: number };\n  private tenants: Map<string, TenantWindow> = new Map();\n  private overrides: Map<string, { maxRequests: number; burstReserve: number }> = new Map();\n\n  constructor(config: LimiterConfig) {\n    if (config.windowMs <= 0 || config.maxRequests <= 0) {\n      throw new Error('windowMs and maxRequests must be positive');\n    }\n    const burst = config.burstReserve ?? 0;\n    if (!Number.isInteger(burst) || burst < 0) {\n      throw new Error('burstReserve must be a non-negative integer');\n    }\n    this.config = {\n      windowMs: config.windowMs,\n      maxRequests: config.maxRequests,\n      burstReserve: burst,\n    };\n  }\n\n  setTenantOverride(tenantId: string, override: TenantOverride): void {\n    if (!tenantId) {\n      throw new Error('tenantId is required');\n    }\n    if (override.maxRequests <= 0 || (override.burstReserve ?? 0) < 0) {\n      throw new Error('Invalid tenant override limits');\n    }\n    this.overrides.set(tenantId, {\n      maxRequests: override.maxRequests,\n      burstReserve: override.burstReserve ?? this.config.burstReserve,\n    });\n  }\n\n  private getEffectiveLimits(tenantId: string): { maxRequests: number; burstReserve: number } {\n    return (\n      this.overrides.get(tenantId) ?? {\n        maxRequests: this.config.maxRequests,\n        burstReserve: this.config.burstReserve,\n      }\n    );\n  }\n\n  check(tenantId: string, nowMs: number, cost = 1): RateLimitDecision {\n    if (!tenantId) {\n      throw new Error('tenantId is required');\n    }\n    if (!Number.isInteger(cost) || cost <= 0) {\n      throw new Error('cost must be a positive integer');\n    }\n\n    const limits = this.getEffectiveLimits(tenantId);\n    let state = this.tenants.get(tenantId);\n    if (!state || nowMs - state.windowStartMs >= this.config.windowMs) {\n      state = { windowStartMs: nowMs, usedBase: 0, usedBurst: 0 };\n      this.tenants.set(tenantId, state);\n    }\n\n    const resetAtMs = state.windowStartMs + this.config.windowMs;\n    const baseRemaining = Math.max(0, limits.maxRequests - state.usedBase);\n    const burstRemaining = Math.max(0, limits.burstReserve - state.usedBurst);\n\n    if (cost > baseRemaining + burstRemaining) {\n      return {\n        allowed: false,\n        remaining: baseRemaining,\n        resetAtMs,\n        burstRemaining,\n        usedBurst: 0,\n      };\n    }\n\n    const fromBase = Math.min(cost, baseRemaining);\n    const fromBurst = cost - fromBase;\n    state.usedBase += fromBase;\n    state.usedBurst += fromBurst;\n\n    return {\n      allowed: true,\n      remaining: Math.max(0, limits.maxRequests - state.usedBase),\n      resetAtMs,\n      burstRemaining: Math.max(0, limits.burstReserve - state.usedBurst),\n      usedBurst: fromBurst,\n    };\n  }\n\n  getUsage(tenantId: string, nowMs: number): { used: number; remaining: number; burstUsed: number; burstRemaining: number } {\n    const limits = this.getEffectiveLimits(tenantId);\n    const state = this.tenants.get(tenantId);\n    if (!state || nowMs - state.windowStartMs >= this.config.windowMs) {\n      return {\n        used: 0,\n        remaining: limits.maxRequests,\n        burstUsed: 0,\n        burstRemaining: limits.burstReserve,\n      };\n    }\n    return {\n      used: state.usedBase,\n      remaining: Math.max(0, limits.maxRequests - state.usedBase),\n      burstUsed: state.usedBurst,\n      burstRemaining: Math.max(0, limits.burstReserve - state.usedBurst),\n    };\n  }\n\n  resetTenant(tenantId: string): void {\n    this.tenants.delete(tenantId);\n  }\n}\n",
+    "featureTests": "import { RateLimiter } from '../src/limiter';\n\ntest('spills weighted cost from base quota into burstReserve accurately', () => {\n  const limiter = new RateLimiter({ windowMs: 10000, maxRequests: 5, burstReserve: 4 });\n  const r1 = limiter.check('acme', 1000, 3);\n  assert.equal(r1.allowed, true);\n  assert.equal(r1.remaining, 2);\n  assert.equal(r1.burstRemaining, 4);\n  assert.equal(r1.usedBurst, 0);\n\n  // Cost 4 consumes 2 from base and 2 from burst\n  const r2 = limiter.check('acme', 1200, 4);\n  assert.equal(r2.allowed, true);\n  assert.equal(r2.remaining, 0);\n  assert.equal(r2.burstRemaining, 2);\n  assert.equal(r2.usedBurst, 2);\n});\n\ntest('enforces atomic rejection without deducting quota when cost exceeds base + burst', () => {\n  const limiter = new RateLimiter({ windowMs: 10000, maxRequests: 2, burstReserve: 2 });\n  const denied = limiter.check('acme', 1000, 5);\n  assert.equal(denied.allowed, false);\n  assert.equal(denied.remaining, 2);\n  assert.equal(denied.burstRemaining, 2);\n\n  // Subsequent smaller request must still succeed using intact quota\n  const ok = limiter.check('acme', 1050, 4);\n  assert.equal(ok.allowed, true);\n  assert.equal(ok.remaining, 0);\n  assert.equal(ok.burstRemaining, 0);\n});\n\ntest('supports isolated tenant overrides and resets burst pool on window rollover', () => {\n  const limiter = new RateLimiter({ windowMs: 5000, maxRequests: 2, burstReserve: 0 });\n  limiter.setTenantOverride('enterprise', { maxRequests: 6, burstReserve: 3 });\n\n  const e1 = limiter.check('enterprise', 0, 8);\n  assert.equal(e1.allowed, true);\n  assert.equal(e1.burstRemaining, 1);\n\n  // Free tenant remains bounded by default config\n  assert.equal(limiter.check('free', 0, 3).allowed, false);\n\n  // After window rollover burst is replenished\n  const e2 = limiter.check('enterprise', 5000, 9);\n  assert.equal(e2.allowed, true);\n  assert.equal(e2.burstRemaining, 0);\n});\n\ntest('rejects invalid non-positive or fractional request costs', () => {\n  const limiter = new RateLimiter({ windowMs: 5000, maxRequests: 5 });\n  assert.throws(() => limiter.check('t1', 0, 0));\n  assert.throws(() => limiter.check('t1', 0, -2));\n  assert.throws(() => limiter.check('t1', 0, 1.5));\n});\n",
+    "mutants": [
+      {
+        "id": "MUT-004-A",
+        "label": "Partial deduction on rejected request breaks atomicity",
+        "faultCategory": "Atomicity Violation",
+        "description": "Drains remaining base quota even when a heavy request cannot be satisfied by base + burst.",
+        "mutatedCode": "export class RateLimiter {\n  private config: { windowMs: number; maxRequests: number; burstReserve: number };\n  private tenants: Map<string, { windowStartMs: number; usedBase: number; usedBurst: number }> = new Map();\n  private overrides: Map<string, { maxRequests: number; burstReserve: number }> = new Map();\n  constructor(config: { windowMs: number; maxRequests: number; burstReserve?: number }) {\n    if (config.windowMs <= 0 || config.maxRequests <= 0) throw new Error('invalid');\n    this.config = { windowMs: config.windowMs, maxRequests: config.maxRequests, burstReserve: config.burstReserve ?? 0 };\n  }\n  setTenantOverride(tenantId: string, override: { maxRequests: number; burstReserve?: number }) {\n    this.overrides.set(tenantId, { maxRequests: override.maxRequests, burstReserve: override.burstReserve ?? this.config.burstReserve });\n  }\n  check(tenantId: string, nowMs: number, cost = 1) {\n    if (!Number.isInteger(cost) || cost <= 0) throw new Error('bad cost');\n    const limits = this.overrides.get(tenantId) ?? this.config;\n    let state = this.tenants.get(tenantId);\n    if (!state || nowMs - state.windowStartMs >= this.config.windowMs) {\n      state = { windowStartMs: nowMs, usedBase: 0, usedBurst: 0 };\n      this.tenants.set(tenantId, state);\n    }\n    const baseRem = Math.max(0, limits.maxRequests - state.usedBase);\n    const burstRem = Math.max(0, limits.burstReserve - state.usedBurst);\n    const fromBase = Math.min(cost, baseRem);\n    // BUG: mutates usedBase BEFORE checking if burst covers remainder\n    state.usedBase += fromBase;\n    const neededBurst = cost - fromBase;\n    if (neededBurst > burstRem) {\n      return { allowed: false, remaining: Math.max(0, limits.maxRequests - state.usedBase), resetAtMs: state.windowStartMs + this.config.windowMs, burstRemaining: burstRem, usedBurst: 0 };\n    }\n    state.usedBurst += neededBurst;\n    return { allowed: true, remaining: Math.max(0, limits.maxRequests - state.usedBase), resetAtMs: state.windowStartMs + this.config.windowMs, burstRemaining: burstRem - neededBurst, usedBurst: neededBurst };\n  }\n  getUsage(tenantId: string, nowMs: number) {\n    const limits = this.overrides.get(tenantId) ?? this.config;\n    const state = this.tenants.get(tenantId);\n    if (!state || nowMs - state.windowStartMs >= this.config.windowMs) return { used: 0, remaining: limits.maxRequests };\n    return { used: state.usedBase, remaining: Math.max(0, limits.maxRequests - state.usedBase) };\n  }\n  resetTenant(tenantId: string) { this.tenants.delete(tenantId); }\n}"
+      },
+      {
+        "id": "MUT-004-B",
+        "label": "Burst pool never resets across window boundaries",
+        "faultCategory": "Lifecycle Reset Bug",
+        "description": "Resets base usage on window rollover while preserving exhausted usedBurst counter permanently.",
+        "mutatedCode": "export class RateLimiter {\n  private config: { windowMs: number; maxRequests: number; burstReserve: number };\n  private tenants: Map<string, { windowStartMs: number; usedBase: number; usedBurst: number }> = new Map();\n  private overrides: Map<string, { maxRequests: number; burstReserve: number }> = new Map();\n  constructor(config: { windowMs: number; maxRequests: number; burstReserve?: number }) {\n    if (config.windowMs <= 0 || config.maxRequests <= 0) throw new Error('invalid');\n    this.config = { windowMs: config.windowMs, maxRequests: config.maxRequests, burstReserve: config.burstReserve ?? 0 };\n  }\n  setTenantOverride(tenantId: string, override: { maxRequests: number; burstReserve?: number }) {\n    this.overrides.set(tenantId, { maxRequests: override.maxRequests, burstReserve: override.burstReserve ?? this.config.burstReserve });\n  }\n  check(tenantId: string, nowMs: number, cost = 1) {\n    if (!Number.isInteger(cost) || cost <= 0) throw new Error('bad cost');\n    const limits = this.overrides.get(tenantId) ?? this.config;\n    let state = this.tenants.get(tenantId);\n    if (!state) {\n      state = { windowStartMs: nowMs, usedBase: 0, usedBurst: 0 };\n      this.tenants.set(tenantId, state);\n    } else if (nowMs - state.windowStartMs >= this.config.windowMs) {\n      // BUG: resets usedBase but forgets to reset usedBurst\n      state.windowStartMs = nowMs;\n      state.usedBase = 0;\n    }\n    const baseRem = Math.max(0, limits.maxRequests - state.usedBase);\n    const burstRem = Math.max(0, limits.burstReserve - state.usedBurst);\n    if (cost > baseRem + burstRem) {\n      return { allowed: false, remaining: baseRem, resetAtMs: state.windowStartMs + this.config.windowMs, burstRemaining: burstRem, usedBurst: 0 };\n    }\n    const fromBase = Math.min(cost, baseRem);\n    const fromBurst = cost - fromBase;\n    state.usedBase += fromBase;\n    state.usedBurst += fromBurst;\n    return { allowed: true, remaining: Math.max(0, limits.maxRequests - state.usedBase), resetAtMs: state.windowStartMs + this.config.windowMs, burstRemaining: burstRem - fromBurst, usedBurst: fromBurst };\n  }\n  getUsage(tenantId: string, nowMs: number) {\n    const limits = this.overrides.get(tenantId) ?? this.config;\n    const state = this.tenants.get(tenantId);\n    if (!state || nowMs - state.windowStartMs >= this.config.windowMs) return { used: 0, remaining: limits.maxRequests };\n    return { used: state.usedBase, remaining: Math.max(0, limits.maxRequests - state.usedBase) };\n  }\n  resetTenant(tenantId: string) { this.tenants.delete(tenantId); }\n}"
+      }
+    ],
+    "lastValidation": {
+      "packageId": "PKG-004",
+      "validatedAt": "2026-12-06T15:21:37.198Z",
+      "overallPassed": true,
+      "gatesPassed": 5,
+      "totalGates": 5,
+      "totalDurationMs": 50.5,
+      "gates": [
+        {
+          "id": "baseline_regression",
+          "label": "Baseline Repository Healthy",
+          "expected": "Existing regression suite passes on base snapshot",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 17.8
+        },
+        {
+          "id": "fail_to_pass",
+          "label": "Fail-to-Pass Verification",
+          "expected": "New feature tests fail against unmodified base snapshot",
+          "passed": true,
+          "detail": "Confirmed missing feature (4/4 failed on base)",
+          "durationMs": 9.4
+        },
+        {
+          "id": "reference_feature",
+          "label": "Reference Solvability",
+          "expected": "Reference implementation passes all feature tests",
+          "passed": true,
+          "detail": "4/4 feature tests passed",
+          "durationMs": 6.5
+        },
+        {
+          "id": "reference_regression",
+          "label": "Regression Protection",
+          "expected": "Reference implementation preserves all existing behaviors",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 5.2
+        },
+        {
+          "id": "mutation_killing",
+          "label": "Fault-Detection Strength",
+          "expected": "Feature tests catch every injected behavioral mutant",
+          "passed": true,
+          "detail": "2/2 behavioral mutants killed",
+          "durationMs": 11.5
+        }
+      ],
+      "baselineRegressionSuite": {
+        "suiteName": "Baseline Regression Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 17.8,
+        "cases": [
+          {
+            "name": "allows requests up to maxRequests and blocks excess within window",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "resets quota cleanly after windowMs elapses",
+            "passed": true,
+            "durationMs": 3.8
+          },
+          {
+            "name": "isolates quotas across tenants and supports manual reset",
+            "passed": true,
+            "durationMs": 1.4
+          }
+        ]
+      },
+      "failToPassSuite": {
+        "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+        "passed": false,
+        "total": 4,
+        "passedCount": 0,
+        "failedCount": 4,
+        "durationMs": 9.4,
+        "cases": [
+          {
+            "name": "spills weighted cost from base quota into burstReserve accurately",
+            "passed": false,
+            "durationMs": 0.6,
+            "error": "Expected 2, received 4"
+          },
+          {
+            "name": "enforces atomic rejection without deducting quota when cost exceeds base + burst",
+            "passed": false,
+            "durationMs": 0.4,
+            "error": "Expected false, received true"
+          },
+          {
+            "name": "supports isolated tenant overrides and resets burst pool on window rollover",
+            "passed": false,
+            "durationMs": 0.3,
+            "error": "TypeError: limiter.setTenantOverride is not a function"
+          },
+          {
+            "name": "rejects invalid non-positive or fractional request costs",
+            "passed": false,
+            "durationMs": 0.3,
+            "error": "Expected function to throw an error, but it did not throw"
+          }
+        ]
+      },
+      "referenceFeatureSuite": {
+        "suiteName": "Reference Feature Test Suite",
+        "passed": true,
+        "total": 4,
+        "passedCount": 4,
+        "failedCount": 0,
+        "durationMs": 6.5,
+        "cases": [
+          {
+            "name": "spills weighted cost from base quota into burstReserve accurately",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "enforces atomic rejection without deducting quota when cost exceeds base + burst",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "supports isolated tenant overrides and resets burst pool on window rollover",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "rejects invalid non-positive or fractional request costs",
+            "passed": true,
+            "durationMs": 0.3
+          }
+        ]
+      },
+      "referenceRegressionSuite": {
+        "suiteName": "Reference Regression Guard Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 5.2,
+        "cases": [
+          {
+            "name": "allows requests up to maxRequests and blocks excess within window",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "resets quota cleanly after windowMs elapses",
+            "passed": true,
+            "durationMs": 0.2
+          },
+          {
+            "name": "isolates quotas across tenants and supports manual reset",
+            "passed": true,
+            "durationMs": 0.3
+          }
+        ]
+      },
+      "mutantResults": [
+        {
+          "mutantId": "MUT-004-A",
+          "label": "Partial deduction on rejected request breaks atomicity",
+          "faultCategory": "Atomicity Violation",
+          "description": "Drains remaining base quota even when a heavy request cannot be satisfied by base + burst.",
+          "killed": true,
+          "failedTests": [
+            "enforces atomic rejection without deducting quota when cost exceeds base + burst"
+          ],
+          "durationMs": 4.9
+        },
+        {
+          "mutantId": "MUT-004-B",
+          "label": "Burst pool never resets across window boundaries",
+          "faultCategory": "Lifecycle Reset Bug",
+          "description": "Resets base usage on window rollover while preserving exhausted usedBurst counter permanently.",
+          "killed": true,
+          "failedTests": [
+            "supports isolated tenant overrides and resets burst pool on window rollover"
+          ],
+          "durationMs": 6.6
+        }
+      ]
+    }
+  },
+  "repositorySnapshot": {
+    "slug": "rate-guard",
+    "versionTag": "v0.9.5",
+    "commitSha": "e4b2a19",
+    "entryFile": "src/limiter.ts",
+    "regressionTestPath": "tests/limiter.regression.test.ts"
+  }
+}

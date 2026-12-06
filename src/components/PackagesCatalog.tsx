@@ -67,7 +67,7 @@ export function PackagesCatalog({
             Self-contained feature-development evaluation tasks generated from version-tagged
             repositories. Every package includes unambiguous requirements, a runnable reference
             solution, feature and regression suites, and fault-injection mutants verified in an
-            isolated TypeScript sandbox.
+            in-memory TypeScript runner.
           </p>
         </div>
 

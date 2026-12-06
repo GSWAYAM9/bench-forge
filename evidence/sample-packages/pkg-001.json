@@ -1,0 +1,278 @@
+{
+  "schemaVersion": "1.0.0",
+  "exportedAt": "2026-12-06T15:21:37.056Z",
+  "taskPackage": {
+    "id": "PKG-001",
+    "title": "Discount Codes with Eligibility Rules & Spend Thresholds",
+    "repoId": "repo-cart-core",
+    "repoSlug": "cart-core",
+    "baseVersionTag": "v1.4.2",
+    "baseCommitSha": "a8f3d21",
+    "variationAxis": "Eligibility & Thresholds",
+    "difficulty": "Standard",
+    "createdAt": "2026-11-18T14:20:00Z",
+    "origin": "Sample",
+    "targetFile": "src/cart.ts",
+    "behavioralTags": [
+      "promo-eligibility",
+      "category-exclusions",
+      "spend-threshold",
+      "discount-capping"
+    ],
+    "requirements": {
+      "overview": "Extend ShoppingCart to register and apply promotional discount codes with category eligibility filters, minimum eligible spend thresholds, percentage/fixed discounts, and non-stackable replacement semantics.",
+      "functionalRules": [
+        "Add registerPromoCode(promo: PromoCode) storing case-insensitive normalized codes (trimmed, uppercased) supporting kind: \"percent\" (1..100) or \"fixed\" (positive integer cents).",
+        "Support optional eligibleCategories (allowlist), excludedCategories (denylist), minEligibleSubtotalCents threshold, and maxDiscountCents cap.",
+        "Add applyPromoCode(code: string) returning { applied: boolean; reason?: string; discountCents: number }. Only one promo code may be active at a time; successfully applying a new code replaces any prior active code, while a rejected code must leave the previously active code intact.",
+        "Compute discountCents in getSummary() dynamically against current eligible items so subsequent addItem/updateQuantity/removeItem calls re-evaluate threshold eligibility automatically.",
+        "Tax must be calculated on post-discount subtotal (subtotalCents - discountCents), and discountCents must never exceed eligible subtotal."
+      ],
+      "edgeCases": [
+        "If eligible items drop below minEligibleSubtotalCents after quantity removal, discountCents reverts to 0 without crashing.",
+        "Fixed discounts exceeding the eligible item subtotal must clamp to the eligible subtotal rather than reducing ineligible items or creating negative totals.",
+        "Whitespace and lowercase promo codes (e.g. \" save20 \") must match registered codes."
+      ],
+      "acceptanceCriteria": [
+        "Existing cart pricing, tax, and quantity behaviors pass all regression tests unchanged.",
+        "Percentage discounts round to nearest cent via Math.round and obey maxDiscountCents.",
+        "Rejected promo applications return descriptive reasons without clearing an already active valid code."
+      ],
+      "outOfScope": [
+        "Multi-code stacking or coupon expiration clocks",
+        "Persistent coupon redemption limits across carts"
+      ]
+    },
+    "referenceImplementation": "export interface CartItem {\n  sku: string;\n  name: string;\n  category: string;\n  unitPriceCents: number;\n  quantity: number;\n}\n\nexport interface PromoCode {\n  code: string;\n  kind: 'percent' | 'fixed';\n  value: number;\n  minEligibleSubtotalCents?: number;\n  eligibleCategories?: string[];\n  excludedCategories?: string[];\n  maxDiscountCents?: number;\n}\n\nexport interface PromoApplyResult {\n  applied: boolean;\n  reason?: string;\n  discountCents: number;\n}\n\nexport interface CartSummary {\n  subtotalCents: number;\n  discountCents: number;\n  taxCents: number;\n  totalCents: number;\n  itemCount: number;\n  appliedPromoCode: string | null;\n}\n\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private promoRegistry: Map<string, PromoCode> = new Map();\n  private activePromoCode: string | null = null;\n\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) {\n      throw new Error('Tax rate must be between 0 and 0.5');\n    }\n    this.taxRate = taxRate;\n  }\n\n  registerPromoCode(promo: PromoCode): void {\n    const normalized = promo.code.trim().toUpperCase();\n    if (!normalized) {\n      throw new Error('Promo code cannot be empty');\n    }\n    if (promo.kind === 'percent' && (promo.value <= 0 || promo.value > 100)) {\n      throw new Error('Percent discount must be between 1 and 100');\n    }\n    if (promo.kind === 'fixed' && (!Number.isInteger(promo.value) || promo.value <= 0)) {\n      throw new Error('Fixed discount must be a positive integer in cents');\n    }\n    this.promoRegistry.set(normalized, {\n      ...promo,\n      code: normalized,\n      eligibleCategories: promo.eligibleCategories ? [...promo.eligibleCategories] : undefined,\n      excludedCategories: promo.excludedCategories ? [...promo.excludedCategories] : undefined,\n    });\n  }\n\n  applyPromoCode(code: string): PromoApplyResult {\n    const normalized = code.trim().toUpperCase();\n    const promo = this.promoRegistry.get(normalized);\n    if (!promo) {\n      return { applied: false, reason: 'UNKNOWN_CODE', discountCents: this.computeActiveDiscount() };\n    }\n    const evaluation = this.evaluatePromo(promo);\n    if (!evaluation.eligible) {\n      return {\n        applied: false,\n        reason: evaluation.reason,\n        discountCents: this.computeActiveDiscount(),\n      };\n    }\n    this.activePromoCode = normalized;\n    return {\n      applied: true,\n      discountCents: evaluation.discountCents,\n    };\n  }\n\n  removePromoCode(): void {\n    this.activePromoCode = null;\n  }\n\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) {\n      throw new Error('Unit price must be a non-negative integer in cents');\n    }\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) {\n      throw new Error('Quantity must be a positive integer');\n    }\n    const existing = this.items.get(item.sku);\n    if (existing) {\n      existing.quantity += item.quantity;\n    } else {\n      this.items.set(item.sku, { ...item });\n    }\n  }\n\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) {\n      throw new Error(`Item ${sku} not found in cart`);\n    }\n    if (!Number.isInteger(quantity) || quantity < 0) {\n      throw new Error('Quantity must be a non-negative integer');\n    }\n    if (quantity === 0) {\n      this.items.delete(sku);\n      return;\n    }\n    const existing = this.items.get(sku)!;\n    existing.quantity = quantity;\n  }\n\n  removeItem(sku: string): boolean {\n    return this.items.delete(sku);\n  }\n\n  getItems(): CartItem[] {\n    return Array.from(this.items.values()).map((item) => ({ ...item }));\n  }\n\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) {\n      total += item.unitPriceCents * item.quantity;\n    }\n    return total;\n  }\n\n  private getEligibleSubtotal(promo: PromoCode): number {\n    let eligible = 0;\n    for (const item of this.items.values()) {\n      if (promo.eligibleCategories && !promo.eligibleCategories.includes(item.category)) {\n        continue;\n      }\n      if (promo.excludedCategories && promo.excludedCategories.includes(item.category)) {\n        continue;\n      }\n      eligible += item.unitPriceCents * item.quantity;\n    }\n    return eligible;\n  }\n\n  private evaluatePromo(promo: PromoCode): { eligible: boolean; reason?: string; discountCents: number } {\n    const eligibleSubtotal = this.getEligibleSubtotal(promo);\n    if (eligibleSubtotal === 0) {\n      return { eligible: false, reason: 'NO_ELIGIBLE_ITEMS', discountCents: 0 };\n    }\n    const threshold = promo.minEligibleSubtotalCents ?? 0;\n    if (eligibleSubtotal < threshold) {\n      return { eligible: false, reason: 'BELOW_MIN_SPEND', discountCents: 0 };\n    }\n    let rawDiscount =\n      promo.kind === 'percent'\n        ? Math.round((eligibleSubtotal * promo.value) / 100)\n        : promo.value;\n    if (promo.maxDiscountCents !== undefined) {\n      rawDiscount = Math.min(rawDiscount, promo.maxDiscountCents);\n    }\n    const clamped = Math.min(rawDiscount, eligibleSubtotal);\n    return { eligible: true, discountCents: clamped };\n  }\n\n  private computeActiveDiscount(): number {\n    if (!this.activePromoCode) return 0;\n    const promo = this.promoRegistry.get(this.activePromoCode);\n    if (!promo) return 0;\n    const result = this.evaluatePromo(promo);\n    return result.eligible ? result.discountCents : 0;\n  }\n\n  getSummary(): CartSummary {\n    const subtotalCents = this.getSubtotalCents();\n    const discountCents = this.computeActiveDiscount();\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce(\n      (sum, item) => sum + item.quantity,\n      0,\n    );\n    return {\n      subtotalCents,\n      discountCents,\n      taxCents,\n      totalCents: taxableCents + taxCents,\n      itemCount,\n      appliedPromoCode: discountCents > 0 ? this.activePromoCode : null,\n    };\n  }\n}\n",
+    "featureTests": "import { ShoppingCart } from '../src/cart';\n\ntest('applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax', () => {\n  const cart = new ShoppingCart(0.1);\n  cart.registerPromoCode({\n    code: 'BOOKS20',\n    kind: 'percent',\n    value: 20,\n    eligibleCategories: ['books'],\n    minEligibleSubtotalCents: 4000,\n    maxDiscountCents: 900,\n  });\n\n  cart.addItem({ sku: 'B1', name: 'Compilers', category: 'books', unitPriceCents: 5000, quantity: 1 });\n  cart.addItem({ sku: 'G1', name: 'Gift Card', category: 'giftcards', unitPriceCents: 3000, quantity: 1 });\n\n  const res = cart.applyPromoCode('  books20 ');\n  assert.equal(res.applied, true);\n  assert.equal(res.discountCents, 900);\n\n  const summary = cart.getSummary();\n  assert.equal(summary.subtotalCents, 8000);\n  assert.equal(summary.discountCents, 900);\n  assert.equal(summary.taxCents, 710);\n  assert.equal(summary.totalCents, 7810);\n});\n\ntest('enforces spend threshold against eligible items only, not excluded items', () => {\n  const cart = new ShoppingCart(0);\n  cart.registerPromoCode({\n    code: 'SAVE10',\n    kind: 'fixed',\n    value: 1000,\n    excludedCategories: ['giftcards'],\n    minEligibleSubtotalCents: 5000,\n  });\n\n  cart.addItem({ sku: 'M1', name: 'Mug', category: 'home', unitPriceCents: 3000, quantity: 1 });\n  cart.addItem({ sku: 'GC', name: 'Gift Card', category: 'giftcards', unitPriceCents: 5000, quantity: 1 });\n\n  const rejected = cart.applyPromoCode('SAVE10');\n  assert.equal(rejected.applied, false);\n  assert.equal(rejected.reason, 'BELOW_MIN_SPEND');\n  assert.equal(cart.getSummary().discountCents, 0);\n});\n\ntest('clamps fixed discount to eligible subtotal and re-evaluates after cart mutation', () => {\n  const cart = new ShoppingCart(0);\n  cart.registerPromoCode({\n    code: 'BIG20',\n    kind: 'fixed',\n    value: 2000,\n    eligibleCategories: ['office'],\n    minEligibleSubtotalCents: 1000,\n  });\n\n  cart.addItem({ sku: 'P1', name: 'Notebook', category: 'office', unitPriceCents: 1200, quantity: 1 });\n  cart.addItem({ sku: 'H1', name: 'Lamp', category: 'home', unitPriceCents: 4000, quantity: 1 });\n\n  const applied = cart.applyPromoCode('BIG20');\n  assert.equal(applied.applied, true);\n  assert.equal(applied.discountCents, 1200);\n  assert.equal(cart.getSummary().totalCents, 4000);\n\n  cart.removeItem('P1');\n  assert.equal(cart.getSummary().discountCents, 0);\n  assert.equal(cart.getSummary().totalCents, 4000);\n});\n\ntest('failed promo application preserves previously active valid promo code', () => {\n  const cart = new ShoppingCart(0);\n  cart.registerPromoCode({ code: 'GOOD5', kind: 'fixed', value: 500 });\n  cart.registerPromoCode({ code: 'HIGH', kind: 'fixed', value: 2500, minEligibleSubtotalCents: 10000 });\n\n  cart.addItem({ sku: 'A1', name: 'Cable', category: 'tech', unitPriceCents: 2000, quantity: 1 });\n  assert.equal(cart.applyPromoCode('GOOD5').applied, true);\n\n  const failed = cart.applyPromoCode('HIGH');\n  assert.equal(failed.applied, false);\n  assert.equal(cart.getSummary().discountCents, 500);\n});\n",
+    "mutants": [
+      {
+        "id": "MUT-001-A",
+        "label": "Threshold checked on total subtotal instead of eligible subtotal",
+        "faultCategory": "Eligibility Leakage",
+        "description": "Uses full cart subtotal (including excluded gift cards) when verifying minEligibleSubtotalCents.",
+        "mutatedCode": "export interface CartItem { sku: string; name: string; category: string; unitPriceCents: number; quantity: number; }\nexport interface PromoCode { code: string; kind: 'percent' | 'fixed'; value: number; minEligibleSubtotalCents?: number; eligibleCategories?: string[]; excludedCategories?: string[]; maxDiscountCents?: number; }\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private promoRegistry: Map<string, PromoCode> = new Map();\n  private activePromoCode: string | null = null;\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) throw new Error('Tax rate must be between 0 and 0.5');\n    this.taxRate = taxRate;\n  }\n  registerPromoCode(promo: PromoCode): void {\n    const normalized = promo.code.trim().toUpperCase();\n    this.promoRegistry.set(normalized, { ...promo, code: normalized });\n  }\n  applyPromoCode(code: string) {\n    const normalized = code.trim().toUpperCase();\n    const promo = this.promoRegistry.get(normalized);\n    if (!promo) return { applied: false, reason: 'UNKNOWN_CODE', discountCents: 0 };\n    const evalRes = this.evaluatePromo(promo);\n    if (!evalRes.eligible) return { applied: false, reason: evalRes.reason, discountCents: this.computeActiveDiscount() };\n    this.activePromoCode = normalized;\n    return { applied: true, discountCents: evalRes.discountCents };\n  }\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) throw new Error('bad price');\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('bad qty');\n    const existing = this.items.get(item.sku);\n    if (existing) existing.quantity += item.quantity; else this.items.set(item.sku, { ...item });\n  }\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) throw new Error('missing');\n    if (!Number.isInteger(quantity) || quantity < 0) throw new Error('bad qty');\n    if (quantity === 0) { this.items.delete(sku); return; }\n    this.items.get(sku)!.quantity = quantity;\n  }\n  removeItem(sku: string): boolean { return this.items.delete(sku); }\n  getItems(): CartItem[] { return Array.from(this.items.values()).map((i) => ({ ...i })); }\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) total += item.unitPriceCents * item.quantity;\n    return total;\n  }\n  private getEligibleSubtotal(promo: PromoCode): number {\n    let eligible = 0;\n    for (const item of this.items.values()) {\n      if (promo.eligibleCategories && !promo.eligibleCategories.includes(item.category)) continue;\n      if (promo.excludedCategories && promo.excludedCategories.includes(item.category)) continue;\n      eligible += item.unitPriceCents * item.quantity;\n    }\n    return eligible;\n  }\n  private evaluatePromo(promo: PromoCode) {\n    const eligibleSubtotal = this.getEligibleSubtotal(promo);\n    const totalSubtotal = this.getSubtotalCents();\n    // BUG: checks threshold against totalSubtotal instead of eligibleSubtotal\n    if (totalSubtotal < (promo.minEligibleSubtotalCents ?? 0)) {\n      return { eligible: false, reason: 'BELOW_MIN_SPEND', discountCents: 0 };\n    }\n    let raw = promo.kind === 'percent' ? Math.round((eligibleSubtotal * promo.value) / 100) : promo.value;\n    if (promo.maxDiscountCents !== undefined) raw = Math.min(raw, promo.maxDiscountCents);\n    return { eligible: eligibleSubtotal > 0, discountCents: Math.min(raw, eligibleSubtotal) };\n  }\n  private computeActiveDiscount(): number {\n    if (!this.activePromoCode) return 0;\n    const promo = this.promoRegistry.get(this.activePromoCode);\n    if (!promo) return 0;\n    const r = this.evaluatePromo(promo);\n    return r.eligible ? r.discountCents : 0;\n  }\n  getSummary() {\n    const subtotalCents = this.getSubtotalCents();\n    const discountCents = this.computeActiveDiscount();\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce((s, i) => s + i.quantity, 0);\n    return { subtotalCents, discountCents, taxCents, totalCents: taxableCents + taxCents, itemCount };\n  }\n}"
+      },
+      {
+        "id": "MUT-001-B",
+        "label": "Fixed discount spills over into ineligible items",
+        "faultCategory": "Clamping Defect",
+        "description": "Clamps fixed discount against full cart subtotal instead of eligible category subtotal.",
+        "mutatedCode": "export interface CartItem { sku: string; name: string; category: string; unitPriceCents: number; quantity: number; }\nexport interface PromoCode { code: string; kind: 'percent' | 'fixed'; value: number; minEligibleSubtotalCents?: number; eligibleCategories?: string[]; excludedCategories?: string[]; maxDiscountCents?: number; }\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private promoRegistry: Map<string, PromoCode> = new Map();\n  private activePromoCode: string | null = null;\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) throw new Error('Tax rate must be between 0 and 0.5');\n    this.taxRate = taxRate;\n  }\n  registerPromoCode(promo: PromoCode): void {\n    const normalized = promo.code.trim().toUpperCase();\n    this.promoRegistry.set(normalized, { ...promo, code: normalized });\n  }\n  applyPromoCode(code: string) {\n    const normalized = code.trim().toUpperCase();\n    const promo = this.promoRegistry.get(normalized);\n    if (!promo) return { applied: false, reason: 'UNKNOWN_CODE', discountCents: this.computeActiveDiscount() };\n    const evalRes = this.evaluatePromo(promo);\n    if (!evalRes.eligible) return { applied: false, reason: evalRes.reason, discountCents: this.computeActiveDiscount() };\n    this.activePromoCode = normalized;\n    return { applied: true, discountCents: evalRes.discountCents };\n  }\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) throw new Error('bad price');\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('bad qty');\n    const existing = this.items.get(item.sku);\n    if (existing) existing.quantity += item.quantity; else this.items.set(item.sku, { ...item });\n  }\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) throw new Error('missing');\n    if (!Number.isInteger(quantity) || quantity < 0) throw new Error('bad qty');\n    if (quantity === 0) { this.items.delete(sku); return; }\n    this.items.get(sku)!.quantity = quantity;\n  }\n  removeItem(sku: string): boolean { return this.items.delete(sku); }\n  getItems(): CartItem[] { return Array.from(this.items.values()).map((i) => ({ ...i })); }\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) total += item.unitPriceCents * item.quantity;\n    return total;\n  }\n  private getEligibleSubtotal(promo: PromoCode): number {\n    let eligible = 0;\n    for (const item of this.items.values()) {\n      if (promo.eligibleCategories && !promo.eligibleCategories.includes(item.category)) continue;\n      if (promo.excludedCategories && promo.excludedCategories.includes(item.category)) continue;\n      eligible += item.unitPriceCents * item.quantity;\n    }\n    return eligible;\n  }\n  private evaluatePromo(promo: PromoCode) {\n    const eligibleSubtotal = this.getEligibleSubtotal(promo);\n    if (eligibleSubtotal < (promo.minEligibleSubtotalCents ?? 0)) {\n      return { eligible: false, reason: 'BELOW_MIN_SPEND', discountCents: 0 };\n    }\n    let raw = promo.kind === 'percent' ? Math.round((eligibleSubtotal * promo.value) / 100) : promo.value;\n    if (promo.maxDiscountCents !== undefined) raw = Math.min(raw, promo.maxDiscountCents);\n    // BUG: clamps against full subtotal rather than eligibleSubtotal\n    return { eligible: eligibleSubtotal > 0, discountCents: Math.min(raw, this.getSubtotalCents()) };\n  }\n  private computeActiveDiscount(): number {\n    if (!this.activePromoCode) return 0;\n    const promo = this.promoRegistry.get(this.activePromoCode);\n    if (!promo) return 0;\n    const r = this.evaluatePromo(promo);\n    return r.eligible ? r.discountCents : 0;\n  }\n  getSummary() {\n    const subtotalCents = this.getSubtotalCents();\n    const discountCents = this.computeActiveDiscount();\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce((s, i) => s + i.quantity, 0);\n    return { subtotalCents, discountCents, taxCents, totalCents: taxableCents + taxCents, itemCount };\n  }\n}"
+      },
+      {
+        "id": "MUT-001-C",
+        "label": "Rejected promo clears previously active code",
+        "faultCategory": "State Corruption",
+        "description": "Resets activePromoCode to null before validating a newly submitted code.",
+        "mutatedCode": "export interface CartItem { sku: string; name: string; category: string; unitPriceCents: number; quantity: number; }\nexport interface PromoCode { code: string; kind: 'percent' | 'fixed'; value: number; minEligibleSubtotalCents?: number; eligibleCategories?: string[]; excludedCategories?: string[]; maxDiscountCents?: number; }\nexport class ShoppingCart {\n  private items: Map<string, CartItem> = new Map();\n  private taxRate: number;\n  private promoRegistry: Map<string, PromoCode> = new Map();\n  private activePromoCode: string | null = null;\n  constructor(taxRate = 0.08) {\n    if (taxRate < 0 || taxRate > 0.5) throw new Error('Tax rate must be between 0 and 0.5');\n    this.taxRate = taxRate;\n  }\n  registerPromoCode(promo: PromoCode): void {\n    const normalized = promo.code.trim().toUpperCase();\n    this.promoRegistry.set(normalized, { ...promo, code: normalized });\n  }\n  applyPromoCode(code: string) {\n    // BUG: clears existing code before validating replacement\n    this.activePromoCode = null;\n    const normalized = code.trim().toUpperCase();\n    const promo = this.promoRegistry.get(normalized);\n    if (!promo) return { applied: false, reason: 'UNKNOWN_CODE', discountCents: 0 };\n    const evalRes = this.evaluatePromo(promo);\n    if (!evalRes.eligible) return { applied: false, reason: evalRes.reason, discountCents: 0 };\n    this.activePromoCode = normalized;\n    return { applied: true, discountCents: evalRes.discountCents };\n  }\n  addItem(item: CartItem): void {\n    if (!Number.isInteger(item.unitPriceCents) || item.unitPriceCents < 0) throw new Error('bad price');\n    if (!Number.isInteger(item.quantity) || item.quantity <= 0) throw new Error('bad qty');\n    const existing = this.items.get(item.sku);\n    if (existing) existing.quantity += item.quantity; else this.items.set(item.sku, { ...item });\n  }\n  updateQuantity(sku: string, quantity: number): void {\n    if (!this.items.has(sku)) throw new Error('missing');\n    if (!Number.isInteger(quantity) || quantity < 0) throw new Error('bad qty');\n    if (quantity === 0) { this.items.delete(sku); return; }\n    this.items.get(sku)!.quantity = quantity;\n  }\n  removeItem(sku: string): boolean { return this.items.delete(sku); }\n  getItems(): CartItem[] { return Array.from(this.items.values()).map((i) => ({ ...i })); }\n  getSubtotalCents(): number {\n    let total = 0;\n    for (const item of this.items.values()) total += item.unitPriceCents * item.quantity;\n    return total;\n  }\n  private getEligibleSubtotal(promo: PromoCode): number {\n    let eligible = 0;\n    for (const item of this.items.values()) {\n      if (promo.eligibleCategories && !promo.eligibleCategories.includes(item.category)) continue;\n      if (promo.excludedCategories && promo.excludedCategories.includes(item.category)) continue;\n      eligible += item.unitPriceCents * item.quantity;\n    }\n    return eligible;\n  }\n  private evaluatePromo(promo: PromoCode) {\n    const eligibleSubtotal = this.getEligibleSubtotal(promo);\n    if (eligibleSubtotal === 0) return { eligible: false, reason: 'NO_ELIGIBLE_ITEMS', discountCents: 0 };\n    if (eligibleSubtotal < (promo.minEligibleSubtotalCents ?? 0)) return { eligible: false, reason: 'BELOW_MIN_SPEND', discountCents: 0 };\n    let raw = promo.kind === 'percent' ? Math.round((eligibleSubtotal * promo.value) / 100) : promo.value;\n    if (promo.maxDiscountCents !== undefined) raw = Math.min(raw, promo.maxDiscountCents);\n    return { eligible: true, discountCents: Math.min(raw, eligibleSubtotal) };\n  }\n  private computeActiveDiscount(): number {\n    if (!this.activePromoCode) return 0;\n    const promo = this.promoRegistry.get(this.activePromoCode);\n    if (!promo) return 0;\n    const r = this.evaluatePromo(promo);\n    return r.eligible ? r.discountCents : 0;\n  }\n  getSummary() {\n    const subtotalCents = this.getSubtotalCents();\n    const discountCents = this.computeActiveDiscount();\n    const taxableCents = Math.max(0, subtotalCents - discountCents);\n    const taxCents = Math.round(taxableCents * this.taxRate);\n    const itemCount = Array.from(this.items.values()).reduce((s, i) => s + i.quantity, 0);\n    return { subtotalCents, discountCents, taxCents, totalCents: taxableCents + taxCents, itemCount };\n  }\n}"
+      }
+    ],
+    "lastValidation": {
+      "packageId": "PKG-001",
+      "validatedAt": "2026-12-06T15:21:37.056Z",
+      "overallPassed": true,
+      "gatesPassed": 5,
+      "totalGates": 5,
+      "totalDurationMs": 122.1,
+      "gates": [
+        {
+          "id": "baseline_regression",
+          "label": "Baseline Repository Healthy",
+          "expected": "Existing regression suite passes on base snapshot",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 68.1
+        },
+        {
+          "id": "fail_to_pass",
+          "label": "Fail-to-Pass Verification",
+          "expected": "New feature tests fail against unmodified base snapshot",
+          "passed": true,
+          "detail": "Confirmed missing feature (4/4 failed on base)",
+          "durationMs": 12.3
+        },
+        {
+          "id": "reference_feature",
+          "label": "Reference Solvability",
+          "expected": "Reference implementation passes all feature tests",
+          "passed": true,
+          "detail": "4/4 feature tests passed",
+          "durationMs": 8.5
+        },
+        {
+          "id": "reference_regression",
+          "label": "Regression Protection",
+          "expected": "Reference implementation preserves all existing behaviors",
+          "passed": true,
+          "detail": "3/3 regression tests passed",
+          "durationMs": 6.5
+        },
+        {
+          "id": "mutation_killing",
+          "label": "Fault-Detection Strength",
+          "expected": "Feature tests catch every injected behavioral mutant",
+          "passed": true,
+          "detail": "3/3 behavioral mutants killed",
+          "durationMs": 25.8
+        }
+      ],
+      "baselineRegressionSuite": {
+        "suiteName": "Baseline Regression Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 68.1,
+        "cases": [
+          {
+            "name": "calculates subtotal, tax, and total for multiple items",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "merges quantities when adding duplicate SKU and removes on zero update",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "rejects invalid unit prices, quantities, and tax rates",
+            "passed": true,
+            "durationMs": 0.3
+          }
+        ]
+      },
+      "failToPassSuite": {
+        "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+        "passed": false,
+        "total": 4,
+        "passedCount": 0,
+        "failedCount": 4,
+        "durationMs": 12.3,
+        "cases": [
+          {
+            "name": "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
+            "passed": false,
+            "durationMs": 4.1,
+            "error": "TypeError: cart.registerPromoCode is not a function"
+          },
+          {
+            "name": "enforces spend threshold against eligible items only, not excluded items",
+            "passed": false,
+            "durationMs": 0.8,
+            "error": "TypeError: cart.registerPromoCode is not a function"
+          },
+          {
+            "name": "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
+            "passed": false,
+            "durationMs": 0.6,
+            "error": "TypeError: cart.registerPromoCode is not a function"
+          },
+          {
+            "name": "failed promo application preserves previously active valid promo code",
+            "passed": false,
+            "durationMs": 0.4,
+            "error": "TypeError: cart.registerPromoCode is not a function"
+          }
+        ]
+      },
+      "referenceFeatureSuite": {
+        "suiteName": "Reference Feature Test Suite",
+        "passed": true,
+        "total": 4,
+        "passedCount": 4,
+        "failedCount": 0,
+        "durationMs": 8.5,
+        "cases": [
+          {
+            "name": "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
+            "passed": true,
+            "durationMs": 0.6
+          },
+          {
+            "name": "enforces spend threshold against eligible items only, not excluded items",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "failed promo application preserves previously active valid promo code",
+            "passed": true,
+            "durationMs": 0.2
+          }
+        ]
+      },
+      "referenceRegressionSuite": {
+        "suiteName": "Reference Regression Guard Suite",
+        "passed": true,
+        "total": 3,
+        "passedCount": 3,
+        "failedCount": 0,
+        "durationMs": 6.5,
+        "cases": [
+          {
+            "name": "calculates subtotal, tax, and total for multiple items",
+            "passed": true,
+            "durationMs": 0.4
+          },
+          {
+            "name": "merges quantities when adding duplicate SKU and removes on zero update",
+            "passed": true,
+            "durationMs": 0.3
+          },
+          {
+            "name": "rejects invalid unit prices, quantities, and tax rates",
+            "passed": true,
+            "durationMs": 0.2
+          }
+        ]
+      },
+      "mutantResults": [
+        {
+          "mutantId": "MUT-001-A",
+          "label": "Threshold checked on total subtotal instead of eligible subtotal",
+          "faultCategory": "Eligibility Leakage",
+          "description": "Uses full cart subtotal (including excluded gift cards) when verifying minEligibleSubtotalCents.",
+          "killed": true,
+          "failedTests": [
+            "enforces spend threshold against eligible items only, not excluded items"
+          ],
+          "durationMs": 9.1
+        },
+        {
+          "mutantId": "MUT-001-B",
+          "label": "Fixed discount spills over into ineligible items",
+          "faultCategory": "Clamping Defect",
+          "description": "Clamps fixed discount against full cart subtotal instead of eligible category subtotal.",
+          "killed": true,
+          "failedTests": [
+            "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation"
+          ],
+          "durationMs": 10
+        },
+        {
+          "mutantId": "MUT-001-C",
+          "label": "Rejected promo clears previously active code",
+          "faultCategory": "State Corruption",
+          "description": "Resets activePromoCode to null before validating a newly submitted code.",
+          "killed": true,
+          "failedTests": [
+            "failed promo application preserves previously active valid promo code"
+          ],
+          "durationMs": 6.7
+        }
+      ]
+    }
+  },
+  "repositorySnapshot": {
+    "slug": "cart-core",
+    "versionTag": "v1.4.2",
+    "commitSha": "a8f3d21",
+    "entryFile": "src/cart.ts",
+    "regressionTestPath": "tests/cart.regression.test.ts"
+  }
+}

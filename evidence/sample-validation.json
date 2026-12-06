@@ -1,0 +1,780 @@
+{
+  "generatedAt": "2026-12-06T15:21:37.198Z",
+  "fixtureCount": 3,
+  "packageCount": 4,
+  "allPackagesPassed": true,
+  "packages": [
+    {
+      "packageId": "PKG-001",
+      "title": "Discount Codes with Eligibility Rules & Spend Thresholds",
+      "repo": "cart-core",
+      "validation": {
+        "packageId": "PKG-001",
+        "validatedAt": "2026-12-06T15:21:37.056Z",
+        "overallPassed": true,
+        "gatesPassed": 5,
+        "totalGates": 5,
+        "totalDurationMs": 122.1,
+        "gates": [
+          {
+            "id": "baseline_regression",
+            "label": "Baseline Repository Healthy",
+            "expected": "Existing regression suite passes on base snapshot",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 68.1
+          },
+          {
+            "id": "fail_to_pass",
+            "label": "Fail-to-Pass Verification",
+            "expected": "New feature tests fail against unmodified base snapshot",
+            "passed": true,
+            "detail": "Confirmed missing feature (4/4 failed on base)",
+            "durationMs": 12.3
+          },
+          {
+            "id": "reference_feature",
+            "label": "Reference Solvability",
+            "expected": "Reference implementation passes all feature tests",
+            "passed": true,
+            "detail": "4/4 feature tests passed",
+            "durationMs": 8.5
+          },
+          {
+            "id": "reference_regression",
+            "label": "Regression Protection",
+            "expected": "Reference implementation preserves all existing behaviors",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 6.5
+          },
+          {
+            "id": "mutation_killing",
+            "label": "Fault-Detection Strength",
+            "expected": "Feature tests catch every injected behavioral mutant",
+            "passed": true,
+            "detail": "3/3 behavioral mutants killed",
+            "durationMs": 25.8
+          }
+        ],
+        "baselineRegressionSuite": {
+          "suiteName": "Baseline Regression Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 68.1,
+          "cases": [
+            {
+              "name": "calculates subtotal, tax, and total for multiple items",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "merges quantities when adding duplicate SKU and removes on zero update",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "rejects invalid unit prices, quantities, and tax rates",
+              "passed": true,
+              "durationMs": 0.3
+            }
+          ]
+        },
+        "failToPassSuite": {
+          "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+          "passed": false,
+          "total": 4,
+          "passedCount": 0,
+          "failedCount": 4,
+          "durationMs": 12.3,
+          "cases": [
+            {
+              "name": "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
+              "passed": false,
+              "durationMs": 4.1,
+              "error": "TypeError: cart.registerPromoCode is not a function"
+            },
+            {
+              "name": "enforces spend threshold against eligible items only, not excluded items",
+              "passed": false,
+              "durationMs": 0.8,
+              "error": "TypeError: cart.registerPromoCode is not a function"
+            },
+            {
+              "name": "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
+              "passed": false,
+              "durationMs": 0.6,
+              "error": "TypeError: cart.registerPromoCode is not a function"
+            },
+            {
+              "name": "failed promo application preserves previously active valid promo code",
+              "passed": false,
+              "durationMs": 0.4,
+              "error": "TypeError: cart.registerPromoCode is not a function"
+            }
+          ]
+        },
+        "referenceFeatureSuite": {
+          "suiteName": "Reference Feature Test Suite",
+          "passed": true,
+          "total": 4,
+          "passedCount": 4,
+          "failedCount": 0,
+          "durationMs": 8.5,
+          "cases": [
+            {
+              "name": "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
+              "passed": true,
+              "durationMs": 0.6
+            },
+            {
+              "name": "enforces spend threshold against eligible items only, not excluded items",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "failed promo application preserves previously active valid promo code",
+              "passed": true,
+              "durationMs": 0.2
+            }
+          ]
+        },
+        "referenceRegressionSuite": {
+          "suiteName": "Reference Regression Guard Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 6.5,
+          "cases": [
+            {
+              "name": "calculates subtotal, tax, and total for multiple items",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "merges quantities when adding duplicate SKU and removes on zero update",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "rejects invalid unit prices, quantities, and tax rates",
+              "passed": true,
+              "durationMs": 0.2
+            }
+          ]
+        },
+        "mutantResults": [
+          {
+            "mutantId": "MUT-001-A",
+            "label": "Threshold checked on total subtotal instead of eligible subtotal",
+            "faultCategory": "Eligibility Leakage",
+            "description": "Uses full cart subtotal (including excluded gift cards) when verifying minEligibleSubtotalCents.",
+            "killed": true,
+            "failedTests": [
+              "enforces spend threshold against eligible items only, not excluded items"
+            ],
+            "durationMs": 9.1
+          },
+          {
+            "mutantId": "MUT-001-B",
+            "label": "Fixed discount spills over into ineligible items",
+            "faultCategory": "Clamping Defect",
+            "description": "Clamps fixed discount against full cart subtotal instead of eligible category subtotal.",
+            "killed": true,
+            "failedTests": [
+              "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation"
+            ],
+            "durationMs": 10
+          },
+          {
+            "mutantId": "MUT-001-C",
+            "label": "Rejected promo clears previously active code",
+            "faultCategory": "State Corruption",
+            "description": "Resets activePromoCode to null before validating a newly submitted code.",
+            "killed": true,
+            "failedTests": [
+              "failed promo application preserves previously active valid promo code"
+            ],
+            "durationMs": 6.7
+          }
+        ]
+      }
+    },
+    {
+      "packageId": "PKG-002",
+      "title": "Multi-SKU Bundle Pricing with Optimal Conflict Resolution",
+      "repo": "cart-core",
+      "validation": {
+        "packageId": "PKG-002",
+        "validatedAt": "2026-12-06T15:21:37.102Z",
+        "overallPassed": true,
+        "gatesPassed": 5,
+        "totalGates": 5,
+        "totalDurationMs": 45.8,
+        "gates": [
+          {
+            "id": "baseline_regression",
+            "label": "Baseline Repository Healthy",
+            "expected": "Existing regression suite passes on base snapshot",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 5.3
+          },
+          {
+            "id": "fail_to_pass",
+            "label": "Fail-to-Pass Verification",
+            "expected": "New feature tests fail against unmodified base snapshot",
+            "passed": true,
+            "detail": "Confirmed missing feature (3/4 failed on base)",
+            "durationMs": 6.5
+          },
+          {
+            "id": "reference_feature",
+            "label": "Reference Solvability",
+            "expected": "Reference implementation passes all feature tests",
+            "passed": true,
+            "detail": "4/4 feature tests passed",
+            "durationMs": 13.7
+          },
+          {
+            "id": "reference_regression",
+            "label": "Regression Protection",
+            "expected": "Reference implementation preserves all existing behaviors",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 5.9
+          },
+          {
+            "id": "mutation_killing",
+            "label": "Fault-Detection Strength",
+            "expected": "Feature tests catch every injected behavioral mutant",
+            "passed": true,
+            "detail": "2/2 behavioral mutants killed",
+            "durationMs": 14.4
+          }
+        ],
+        "baselineRegressionSuite": {
+          "suiteName": "Baseline Regression Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 5.3,
+          "cases": [
+            {
+              "name": "calculates subtotal, tax, and total for multiple items",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "merges quantities when adding duplicate SKU and removes on zero update",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "rejects invalid unit prices, quantities, and tax rates",
+              "passed": true,
+              "durationMs": 0.3
+            }
+          ]
+        },
+        "failToPassSuite": {
+          "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+          "passed": false,
+          "total": 4,
+          "passedCount": 1,
+          "failedCount": 3,
+          "durationMs": 6.5,
+          "cases": [
+            {
+              "name": "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
+              "passed": false,
+              "durationMs": 0.4,
+              "error": "TypeError: cart.registerBundle is not a function"
+            },
+            {
+              "name": "prevents double-counting a single shared SKU across overlapping bundles",
+              "passed": false,
+              "durationMs": 0.3,
+              "error": "TypeError: cart.registerBundle is not a function"
+            },
+            {
+              "name": "applies multiple instances of a bundle proportionally to bottleneck SKU quantity",
+              "passed": false,
+              "durationMs": 0.3,
+              "error": "TypeError: cart.registerBundle is not a function"
+            },
+            {
+              "name": "rejects invalid empty or non-positive bundle rules",
+              "passed": true,
+              "durationMs": 0.2
+            }
+          ]
+        },
+        "referenceFeatureSuite": {
+          "suiteName": "Reference Feature Test Suite",
+          "passed": true,
+          "total": 4,
+          "passedCount": 4,
+          "failedCount": 0,
+          "durationMs": 13.7,
+          "cases": [
+            {
+              "name": "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
+              "passed": true,
+              "durationMs": 6
+            },
+            {
+              "name": "prevents double-counting a single shared SKU across overlapping bundles",
+              "passed": true,
+              "durationMs": 0.5
+            },
+            {
+              "name": "applies multiple instances of a bundle proportionally to bottleneck SKU quantity",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "rejects invalid empty or non-positive bundle rules",
+              "passed": true,
+              "durationMs": 0.3
+            }
+          ]
+        },
+        "referenceRegressionSuite": {
+          "suiteName": "Reference Regression Guard Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 5.9,
+          "cases": [
+            {
+              "name": "calculates subtotal, tax, and total for multiple items",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "merges quantities when adding duplicate SKU and removes on zero update",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "rejects invalid unit prices, quantities, and tax rates",
+              "passed": true,
+              "durationMs": 0.3
+            }
+          ]
+        },
+        "mutantResults": [
+          {
+            "mutantId": "MUT-002-A",
+            "label": "Greedy single-pass by largest individual bundle discount",
+            "faultCategory": "Suboptimal Conflict Resolution",
+            "description": "Picks the highest single-bundle discount greedily instead of searching combinations, losing savings on split bundles.",
+            "killed": true,
+            "failedTests": [
+              "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher"
+            ],
+            "durationMs": 6.2
+          },
+          {
+            "mutantId": "MUT-002-B",
+            "label": "Double-counts shared SKU units across bundles",
+            "faultCategory": "Exclusive Unit Violation",
+            "description": "Evaluates each registered bundle independently against original cart stock without deducting consumed SKU units.",
+            "killed": true,
+            "failedTests": [
+              "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
+              "prevents double-counting a single shared SKU across overlapping bundles"
+            ],
+            "durationMs": 8.2
+          }
+        ]
+      }
+    },
+    {
+      "packageId": "PKG-003",
+      "title": "Dead-Letter Quarantine with Exponential Backoff & Idempotency",
+      "repo": "task-queue",
+      "validation": {
+        "packageId": "PKG-003",
+        "validatedAt": "2026-12-06T15:21:37.147Z",
+        "overallPassed": true,
+        "gatesPassed": 5,
+        "totalGates": 5,
+        "totalDurationMs": 45,
+        "gates": [
+          {
+            "id": "baseline_regression",
+            "label": "Baseline Repository Healthy",
+            "expected": "Existing regression suite passes on base snapshot",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 5.5
+          },
+          {
+            "id": "fail_to_pass",
+            "label": "Fail-to-Pass Verification",
+            "expected": "New feature tests fail against unmodified base snapshot",
+            "passed": true,
+            "detail": "Confirmed missing feature (2/3 failed on base)",
+            "durationMs": 8
+          },
+          {
+            "id": "reference_feature",
+            "label": "Reference Solvability",
+            "expected": "Reference implementation passes all feature tests",
+            "passed": true,
+            "detail": "3/3 feature tests passed",
+            "durationMs": 10.7
+          },
+          {
+            "id": "reference_regression",
+            "label": "Regression Protection",
+            "expected": "Reference implementation preserves all existing behaviors",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 6.6
+          },
+          {
+            "id": "mutation_killing",
+            "label": "Fault-Detection Strength",
+            "expected": "Feature tests catch every injected behavioral mutant",
+            "passed": true,
+            "detail": "2/2 behavioral mutants killed",
+            "durationMs": 14
+          }
+        ],
+        "baselineRegressionSuite": {
+          "suiteName": "Baseline Regression Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 5.5,
+          "cases": [
+            {
+              "name": "claims highest priority jobs first with FIFO tie breaking",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "enforces maxConcurrent running limit until jobs complete",
+              "passed": true,
+              "durationMs": 0.3
+            },
+            {
+              "name": "tracks failure state and rejects duplicate IDs",
+              "passed": true,
+              "durationMs": 0.4
+            }
+          ]
+        },
+        "failToPassSuite": {
+          "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+          "passed": false,
+          "total": 3,
+          "passedCount": 1,
+          "failedCount": 2,
+          "durationMs": 8,
+          "cases": [
+            {
+              "name": "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
+              "passed": false,
+              "durationMs": 0.8,
+              "error": "Expected 1, received undefined"
+            },
+            {
+              "name": "skips backed-off high-priority job so lower-priority ready job can execute",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter",
+              "passed": false,
+              "durationMs": 0.6,
+              "error": "Expected \"ord-1\", received \"ord-2\""
+            }
+          ]
+        },
+        "referenceFeatureSuite": {
+          "suiteName": "Reference Feature Test Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 10.7,
+          "cases": [
+            {
+              "name": "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
+              "passed": true,
+              "durationMs": 0.6
+            },
+            {
+              "name": "skips backed-off high-priority job so lower-priority ready job can execute",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter",
+              "passed": true,
+              "durationMs": 0.6
+            }
+          ]
+        },
+        "referenceRegressionSuite": {
+          "suiteName": "Reference Regression Guard Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 6.6,
+          "cases": [
+            {
+              "name": "claims highest priority jobs first with FIFO tie breaking",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "enforces maxConcurrent running limit until jobs complete",
+              "passed": true,
+              "durationMs": 0.5
+            },
+            {
+              "name": "tracks failure state and rejects duplicate IDs",
+              "passed": true,
+              "durationMs": 0.4
+            }
+          ]
+        },
+        "mutantResults": [
+          {
+            "mutantId": "MUT-003-A",
+            "label": "Uses linear backoff instead of exponential backoff",
+            "faultCategory": "Timing Formula Defect",
+            "description": "Computes delay as baseBackoffMs * attempts rather than baseBackoffMs * 2^(attempts - 1), causing early claim on retry 2+.",
+            "killed": true,
+            "failedTests": [
+              "applies exponential backoff delays and quarantines into dead_letter after maxAttempts"
+            ],
+            "durationMs": 6.5
+          },
+          {
+            "mutantId": "MUT-003-B",
+            "label": "claimNext ignores nextEligibleAt backoff barrier",
+            "faultCategory": "Invariant Bypass",
+            "description": "Claims queued jobs immediately regardless of their scheduled nextEligibleAt timestamp.",
+            "killed": true,
+            "failedTests": [
+              "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
+              "skips backed-off high-priority job so lower-priority ready job can execute"
+            ],
+            "durationMs": 7.5
+          }
+        ]
+      }
+    },
+    {
+      "packageId": "PKG-004",
+      "title": "Weighted Cost Limits & Burst Reserve Allowance",
+      "repo": "rate-guard",
+      "validation": {
+        "packageId": "PKG-004",
+        "validatedAt": "2026-12-06T15:21:37.198Z",
+        "overallPassed": true,
+        "gatesPassed": 5,
+        "totalGates": 5,
+        "totalDurationMs": 50.5,
+        "gates": [
+          {
+            "id": "baseline_regression",
+            "label": "Baseline Repository Healthy",
+            "expected": "Existing regression suite passes on base snapshot",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 17.8
+          },
+          {
+            "id": "fail_to_pass",
+            "label": "Fail-to-Pass Verification",
+            "expected": "New feature tests fail against unmodified base snapshot",
+            "passed": true,
+            "detail": "Confirmed missing feature (4/4 failed on base)",
+            "durationMs": 9.4
+          },
+          {
+            "id": "reference_feature",
+            "label": "Reference Solvability",
+            "expected": "Reference implementation passes all feature tests",
+            "passed": true,
+            "detail": "4/4 feature tests passed",
+            "durationMs": 6.5
+          },
+          {
+            "id": "reference_regression",
+            "label": "Regression Protection",
+            "expected": "Reference implementation preserves all existing behaviors",
+            "passed": true,
+            "detail": "3/3 regression tests passed",
+            "durationMs": 5.2
+          },
+          {
+            "id": "mutation_killing",
+            "label": "Fault-Detection Strength",
+            "expected": "Feature tests catch every injected behavioral mutant",
+            "passed": true,
+            "detail": "2/2 behavioral mutants killed",
+            "durationMs": 11.5
+          }
+        ],
+        "baselineRegressionSuite": {
+          "suiteName": "Baseline Regression Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 17.8,
+          "cases": [
+            {
+              "name": "allows requests up to maxRequests and blocks excess within window",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "resets quota cleanly after windowMs elapses",
+              "passed": true,
+              "durationMs": 3.8
+            },
+            {
+              "name": "isolates quotas across tenants and supports manual reset",
+              "passed": true,
+              "durationMs": 1.4
+            }
+          ]
+        },
+        "failToPassSuite": {
+          "suiteName": "Fail-to-Pass Check (Feature Tests on Base Repo)",
+          "passed": false,
+          "total": 4,
+          "passedCount": 0,
+          "failedCount": 4,
+          "durationMs": 9.4,
+          "cases": [
+            {
+              "name": "spills weighted cost from base quota into burstReserve accurately",
+              "passed": false,
+              "durationMs": 0.6,
+              "error": "Expected 2, received 4"
+            },
+            {
+              "name": "enforces atomic rejection without deducting quota when cost exceeds base + burst",
+              "passed": false,
+              "durationMs": 0.4,
+              "error": "Expected false, received true"
+            },
+            {
+              "name": "supports isolated tenant overrides and resets burst pool on window rollover",
+              "passed": false,
+              "durationMs": 0.3,
+              "error": "TypeError: limiter.setTenantOverride is not a function"
+            },
+            {
+              "name": "rejects invalid non-positive or fractional request costs",
+              "passed": false,
+              "durationMs": 0.3,
+              "error": "Expected function to throw an error, but it did not throw"
+            }
+          ]
+        },
+        "referenceFeatureSuite": {
+          "suiteName": "Reference Feature Test Suite",
+          "passed": true,
+          "total": 4,
+          "passedCount": 4,
+          "failedCount": 0,
+          "durationMs": 6.5,
+          "cases": [
+            {
+              "name": "spills weighted cost from base quota into burstReserve accurately",
+              "passed": true,
+              "durationMs": 0.4
+            },
+            {
+              "name": "enforces atomic rejection without deducting quota when cost exceeds base + burst",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "supports isolated tenant overrides and resets burst pool on window rollover",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "rejects invalid non-positive or fractional request costs",
+              "passed": true,
+              "durationMs": 0.3
+            }
+          ]
+        },
+        "referenceRegressionSuite": {
+          "suiteName": "Reference Regression Guard Suite",
+          "passed": true,
+          "total": 3,
+          "passedCount": 3,
+          "failedCount": 0,
+          "durationMs": 5.2,
+          "cases": [
+            {
+              "name": "allows requests up to maxRequests and blocks excess within window",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "resets quota cleanly after windowMs elapses",
+              "passed": true,
+              "durationMs": 0.2
+            },
+            {
+              "name": "isolates quotas across tenants and supports manual reset",
+              "passed": true,
+              "durationMs": 0.3
+            }
+          ]
+        },
+        "mutantResults": [
+          {
+            "mutantId": "MUT-004-A",
+            "label": "Partial deduction on rejected request breaks atomicity",
+            "faultCategory": "Atomicity Violation",
+            "description": "Drains remaining base quota even when a heavy request cannot be satisfied by base + burst.",
+            "killed": true,
+            "failedTests": [
+              "enforces atomic rejection without deducting quota when cost exceeds base + burst"
+            ],
+            "durationMs": 4.9
+          },
+          {
+            "mutantId": "MUT-004-B",
+            "label": "Burst pool never resets across window boundaries",
+            "faultCategory": "Lifecycle Reset Bug",
+            "description": "Resets base usage on window rollover while preserving exhausted usedBurst counter permanently.",
+            "killed": true,
+            "failedTests": [
+              "supports isolated tenant overrides and resets burst pool on window rollover"
+            ],
+            "durationMs": 6.6
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Menu, Plus } from 'lucide-react';
+import { GitBranch, Menu, Plus } from 'lucide-react';
 import type { RepositorySnapshot, TaskPackage, ValidationReport } from './lib/types';
 import { SidebarNav, type WorkspaceSection } from './components/SidebarNav';
 import { PackagesCatalog } from './components/PackagesCatalog';
@@ -7,6 +7,8 @@ import { PackageInspector } from './components/PackageInspector';
 import { PipelineGenerator } from './components/PipelineGenerator';
 import { RepositoriesView } from './components/RepositoriesView';
 import { MethodologyView } from './components/MethodologyView';
+import { ImportGithubModal } from './components/ImportGithubModal';
+import { ProblemResolverView } from './components/ProblemResolverView';
 
 interface BootstrapPayload {
   repositories: RepositorySnapshot[];
@@ -24,6 +26,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   const loadBootstrap = async () => {
     setIsLoading(true);
@@ -67,6 +70,29 @@ export default function App() {
     setPackages((prev) => [newPkg, ...prev]);
   };
 
+  const handleRepoImported = (repo: RepositorySnapshot) => {
+    setRepositories((prev) => [repo, ...prev.filter((r) => r.id !== repo.id)]);
+    setSelectedRepoId(repo.id);
+    if (section !== 'generator' && section !== 'resolver') {
+      setSelectedPackageId(null);
+      setSection('repositories');
+    }
+  };
+
+  const handleRepoUpdated = (updated: RepositorySnapshot) => {
+    setRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+  };
+
+  const handleRepoRemoved = (repoId: string) => {
+    setRepositories((prev) => {
+      const remaining = prev.filter((r) => r.id !== repoId);
+      if (selectedRepoId === repoId) {
+        setSelectedRepoId(remaining[0]?.id ?? '');
+      }
+      return remaining;
+    });
+  };
+
   const handleExportPackage = (pkg: TaskPackage) => {
     const repo = repositories.find((r) => r.id === pkg.repoId);
     const exportPayload = {
@@ -102,6 +128,10 @@ export default function App() {
     }
     if (section === 'packages') return 'BenchForge / Task Packages';
     if (section === 'generator') return 'BenchForge / Pipeline Generator';
+    if (section === 'resolver') {
+      const repo = repositories.find((r) => r.id === selectedRepoId);
+      return repo ? `BenchForge / Resolve Problem / ${repo.name}` : 'BenchForge / Resolve Problem';
+    }
     if (section === 'repositories') {
       const repo = repositories.find((r) => r.id === selectedRepoId);
       return repo ? `BenchForge / Repositories / ${repo.name}` : 'BenchForge / Repositories';
@@ -147,23 +177,35 @@ export default function App() {
             </span>
           </div>
 
-          {section !== 'generator' && (
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                setSelectedPackageId(null);
-                setSection('generator');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                selectedPackage
-                  ? 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
-                  : 'text-white bg-blue-700 hover:bg-blue-800'
-              }`}
+              onClick={() => setImportModalOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
-              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>New Task Package</span>
+              <GitBranch className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+              <span className="hidden sm:inline">Import GitHub Repo</span>
+              <span className="sm:hidden">Import</span>
             </button>
-          )}
+
+            {section !== 'generator' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPackageId(null);
+                  setSection('generator');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  selectedPackage
+                    ? 'text-slate-700 bg-white border border-slate-300 hover:bg-slate-50'
+                    : 'text-white bg-blue-700 hover:bg-blue-800'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>New Task Package</span>
+              </button>
+            )}
+          </div>
         </header>
 
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 md:px-8 py-8">
@@ -231,6 +273,16 @@ export default function App() {
                     setSection('packages');
                   }}
                   onExportPackage={handleExportPackage}
+                  onOpenImportGithub={() => setImportModalOpen(true)}
+                />
+              )}
+
+              {section === 'resolver' && (
+                <ProblemResolverView
+                  repositories={repositories}
+                  initialRepoId={selectedRepoId}
+                  onOpenImportGithub={() => setImportModalOpen(true)}
+                  onRepoUpdated={handleRepoUpdated}
                 />
               )}
 
@@ -243,6 +295,13 @@ export default function App() {
                     setSelectedRepoId(repoId);
                     setSection('generator');
                   }}
+                  onResolveForRepo={(repoId) => {
+                    setSelectedRepoId(repoId);
+                    setSection('resolver');
+                  }}
+                  onOpenImportGithub={() => setImportModalOpen(true)}
+                  onRepoUpdated={handleRepoUpdated}
+                  onRepoRemoved={handleRepoRemoved}
                 />
               )}
 
@@ -251,6 +310,12 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <ImportGithubModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        onImported={handleRepoImported}
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "exportedAt": "2026-12-06T15:21:37.198Z",
+  "exportedAt": "2026-12-06T16:34:17.744Z",
   "taskPackage": {
     "id": "PKG-004",
     "title": "Weighted Cost Limits & Burst Reserve Allowance",
@@ -62,11 +62,11 @@
     ],
     "lastValidation": {
       "packageId": "PKG-004",
-      "validatedAt": "2026-12-06T15:21:37.198Z",
+      "validatedAt": "2026-12-06T16:34:17.744Z",
       "overallPassed": true,
       "gatesPassed": 5,
       "totalGates": 5,
-      "totalDurationMs": 50.5,
+      "totalDurationMs": 57.4,
       "gates": [
         {
           "id": "baseline_regression",
@@ -74,7 +74,7 @@
           "expected": "Existing regression suite passes on base snapshot",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 17.8
+          "durationMs": 7.9
         },
         {
           "id": "fail_to_pass",
@@ -82,7 +82,7 @@
           "expected": "New feature tests fail against unmodified base snapshot",
           "passed": true,
           "detail": "Confirmed missing feature (4/4 failed on base)",
-          "durationMs": 9.4
+          "durationMs": 9.6
         },
         {
           "id": "reference_feature",
@@ -90,7 +90,7 @@
           "expected": "Reference implementation passes all feature tests",
           "passed": true,
           "detail": "4/4 feature tests passed",
-          "durationMs": 6.5
+          "durationMs": 8.2
         },
         {
           "id": "reference_regression",
@@ -98,7 +98,7 @@
           "expected": "Reference implementation preserves all existing behaviors",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 5.2
+          "durationMs": 7.3
         },
         {
           "id": "mutation_killing",
@@ -106,7 +106,7 @@
           "expected": "Feature tests catch every injected behavioral mutant",
           "passed": true,
           "detail": "2/2 behavioral mutants killed",
-          "durationMs": 11.5
+          "durationMs": 23.9
         }
       ],
       "baselineRegressionSuite": {
@@ -115,7 +115,7 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 17.8,
+        "durationMs": 7.9,
         "cases": [
           {
             "name": "allows requests up to maxRequests and blocks excess within window",
@@ -125,12 +125,12 @@
           {
             "name": "resets quota cleanly after windowMs elapses",
             "passed": true,
-            "durationMs": 3.8
+            "durationMs": 0.3
           },
           {
             "name": "isolates quotas across tenants and supports manual reset",
             "passed": true,
-            "durationMs": 1.4
+            "durationMs": 0.5
           }
         ]
       },
@@ -140,30 +140,30 @@
         "total": 4,
         "passedCount": 0,
         "failedCount": 4,
-        "durationMs": 9.4,
+        "durationMs": 9.6,
         "cases": [
           {
             "name": "spills weighted cost from base quota into burstReserve accurately",
             "passed": false,
-            "durationMs": 0.6,
+            "durationMs": 0.9,
             "error": "Expected 2, received 4"
           },
           {
             "name": "enforces atomic rejection without deducting quota when cost exceeds base + burst",
             "passed": false,
-            "durationMs": 0.4,
+            "durationMs": 0.8,
             "error": "Expected false, received true"
           },
           {
             "name": "supports isolated tenant overrides and resets burst pool on window rollover",
             "passed": false,
-            "durationMs": 0.3,
+            "durationMs": 0.6,
             "error": "TypeError: limiter.setTenantOverride is not a function"
           },
           {
             "name": "rejects invalid non-positive or fractional request costs",
             "passed": false,
-            "durationMs": 0.3,
+            "durationMs": 0.7,
             "error": "Expected function to throw an error, but it did not throw"
           }
         ]
@@ -174,27 +174,27 @@
         "total": 4,
         "passedCount": 4,
         "failedCount": 0,
-        "durationMs": 6.5,
+        "durationMs": 8.2,
         "cases": [
           {
             "name": "spills weighted cost from base quota into burstReserve accurately",
             "passed": true,
-            "durationMs": 0.4
+            "durationMs": 0.5
           },
           {
             "name": "enforces atomic rejection without deducting quota when cost exceeds base + burst",
             "passed": true,
-            "durationMs": 0.2
+            "durationMs": 0.4
           },
           {
             "name": "supports isolated tenant overrides and resets burst pool on window rollover",
             "passed": true,
-            "durationMs": 0.2
+            "durationMs": 0.4
           },
           {
             "name": "rejects invalid non-positive or fractional request costs",
             "passed": true,
-            "durationMs": 0.3
+            "durationMs": 0.4
           }
         ]
       },
@@ -204,22 +204,22 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 5.2,
+        "durationMs": 7.3,
         "cases": [
           {
             "name": "allows requests up to maxRequests and blocks excess within window",
             "passed": true,
-            "durationMs": 0.2
+            "durationMs": 0.4
           },
           {
             "name": "resets quota cleanly after windowMs elapses",
             "passed": true,
-            "durationMs": 0.2
+            "durationMs": 0.3
           },
           {
             "name": "isolates quotas across tenants and supports manual reset",
             "passed": true,
-            "durationMs": 0.3
+            "durationMs": 0.6
           }
         ]
       },
@@ -233,7 +233,7 @@
           "failedTests": [
             "enforces atomic rejection without deducting quota when cost exceeds base + burst"
           ],
-          "durationMs": 4.9
+          "durationMs": 11.1
         },
         {
           "mutantId": "MUT-004-B",
@@ -244,7 +244,7 @@
           "failedTests": [
             "supports isolated tenant overrides and resets burst pool on window rollover"
           ],
-          "durationMs": 6.6
+          "durationMs": 12.8
         }
       ]
     }

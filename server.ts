@@ -2,15 +2,29 @@ import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SAMPLE_REPOSITORIES, getRepositoryById } from './src/lib/repositories.ts';
+import { getRepositoryById } from './src/lib/repositories.ts';
 import { SAMPLE_TASK_PACKAGES } from './src/lib/samplePackages.ts';
 import {
   evaluateCandidateCode,
   runRepoBaselineTests,
   validateTaskPackage,
+  verifyProblemResolution,
 } from './src/lib/sandboxRunner.ts';
 import { VARIATION_AXES } from './src/lib/variationAnalyzer.ts';
+import { isGeminiConfigured } from './src/server/geminiClient.ts';
 import { generateAndValidateTaskPackage } from './src/server/geminiGenerator.ts';
+import {
+  importGithubRepository,
+  synthesizeBaselineTestsForRepo,
+} from './src/server/githubImporter.ts';
+import { resolveRepositoryProblem } from './src/server/problemResolver.ts';
+import {
+  findRepositoryById,
+  listAllRepositories,
+  removeImportedRepository,
+  updateImportedRepository,
+  upsertImportedRepository,
+} from './src/server/repoStore.ts';
 import type { TaskDifficulty, TaskPackage, VariationAxis } from './src/lib/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -34,20 +48,15 @@ function getValidatedSamplePackages(): TaskPackage[] {
   return cachedValidatedSamples;
 }
 
-function isGeminiConfigured(): boolean {
-  const key = process.env.GEMINI_API_KEY;
-  return Boolean(key && key.trim().length > 0 && key !== 'MY_GEMINI_API_KEY');
-}
-
 async function startServer() {
   const app = express();
-  app.use(express.json({ limit: '256kb' }));
+  app.use(express.json({ limit: '2mb' }));
 
   app.get('/api/bootstrap', (_req, res) => {
     try {
       const packages = getValidatedSamplePackages();
       res.json({
-        repositories: SAMPLE_REPOSITORIES,
+        repositories: listAllRepositories(),
         packages,
         geminiConfigured: isGeminiConfigured(),
       });
@@ -56,6 +65,122 @@ async function startServer() {
         error: err instanceof Error ? err.message : 'Failed to initialize task factory state',
       });
     }
+  });
+
+  app.post('/api/repos/import-github', async (req, res) => {
+    try {
+      const { repoUrl, branch, entryFile, generateBaselineIfMissing } = req.body as {
+        repoUrl?: string;
+        branch?: string;
+        entryFile?: string;
+        generateBaselineIfMissing?: boolean;
+      };
+      if (!repoUrl || typeof repoUrl !== 'string') {
+        res.status(400).json({ error: 'repoUrl is required' });
+        return;
+      }
+      const imported = await importGithubRepository({
+        repoUrl,
+        branch: typeof branch === 'string' ? branch : undefined,
+        entryFile: typeof entryFile === 'string' ? entryFile : undefined,
+        generateBaselineIfMissing: generateBaselineIfMissing !== false,
+      });
+      upsertImportedRepository(imported);
+      res.json({ repository: imported });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to import GitHub repository',
+      });
+    }
+  });
+
+  app.patch('/api/repos/:repoId', (req, res) => {
+    try {
+      const { repoId } = req.params;
+      const { entryFile, regressionTestPath, updateFile } = req.body as {
+        entryFile?: string;
+        regressionTestPath?: string;
+        updateFile?: { path: string; content: string };
+      };
+
+      const updated = updateImportedRepository(repoId, (repo) => {
+        let nextSourceFiles = repo.sourceFiles;
+        let nextEntryFile = repo.entryFile;
+        let nextRegressionFile = repo.regressionTestFile;
+
+        if (updateFile && typeof updateFile.path === 'string' && typeof updateFile.content === 'string') {
+          const exists = nextSourceFiles.some((f) => f.path === updateFile.path);
+          nextSourceFiles = exists
+            ? nextSourceFiles.map((f) =>
+                f.path === updateFile.path ? { ...f, content: updateFile.content } : f,
+              )
+            : [...nextSourceFiles, { path: updateFile.path, content: updateFile.content }];
+        }
+
+        if (entryFile && nextSourceFiles.some((f) => f.path === entryFile)) {
+          nextEntryFile = entryFile;
+        }
+
+        if (regressionTestPath && repo.availableTestFiles) {
+          const matchedTest = repo.availableTestFiles.find((t) => t.path === regressionTestPath);
+          if (matchedTest) {
+            nextRegressionFile = matchedTest;
+          }
+        }
+
+        return {
+          ...repo,
+          entryFile: nextEntryFile,
+          sourceFiles: nextSourceFiles,
+          regressionTestFile: nextRegressionFile,
+        };
+      });
+
+      if (!updated) {
+        res.status(404).json({
+          error: 'Only imported GitHub repositories can be modified.',
+        });
+        return;
+      }
+      res.json({ repository: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to update repository',
+      });
+    }
+  });
+
+  app.post('/api/repos/:repoId/generate-baseline', async (req, res) => {
+    try {
+      const { repoId } = req.params;
+      const existing = findRepositoryById(repoId);
+      if (!existing || existing.sourceType !== 'github') {
+        res.status(404).json({ error: 'Imported GitHub repository not found' });
+        return;
+      }
+      const generatedTest = await synthesizeBaselineTestsForRepo(
+        { name: existing.name, slug: existing.slug, entryFile: existing.entryFile },
+        existing.sourceFiles,
+      );
+      const updated = updateImportedRepository(repoId, (repo) => ({
+        ...repo,
+        regressionTestFile: generatedTest,
+      }));
+      res.json({ repository: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate baseline tests',
+      });
+    }
+  });
+
+  app.delete('/api/repos/:repoId', (req, res) => {
+    const removed = removeImportedRepository(req.params.repoId);
+    if (!removed) {
+      res.status(404).json({ error: 'Imported repository not found' });
+      return;
+    }
+    res.json({ removed: true });
   });
 
   app.post('/api/repos/baseline', (req, res) => {
@@ -68,7 +193,7 @@ async function startServer() {
         res.status(400).json({ error: 'repoId is required' });
         return;
       }
-      const repo = getRepositoryById(repoId);
+      const repo = findRepositoryById(repoId);
       if (!repo) {
         res.status(404).json({ error: `Repository "${repoId}" not found` });
         return;
@@ -85,6 +210,98 @@ async function startServer() {
     }
   });
 
+  app.post('/api/repos/resolve-problem', async (req, res) => {
+    try {
+      const { repoId, targetFile, problemStatement, errorContext } = req.body as {
+        repoId?: string;
+        targetFile?: string;
+        problemStatement?: string;
+        errorContext?: string;
+      };
+      if (!repoId || typeof repoId !== 'string') {
+        res.status(400).json({ error: 'repoId is required' });
+        return;
+      }
+      if (!problemStatement || typeof problemStatement !== 'string' || !problemStatement.trim()) {
+        res.status(400).json({ error: 'problemStatement is required' });
+        return;
+      }
+      const repo = findRepositoryById(repoId);
+      if (!repo) {
+        res.status(404).json({ error: `Repository "${repoId}" not found` });
+        return;
+      }
+      const resolvedTarget =
+        typeof targetFile === 'string' && repo.sourceFiles.some((f) => f.path === targetFile)
+          ? targetFile
+          : repo.entryFile;
+
+      const resolution = await resolveRepositoryProblem({
+        repo,
+        targetFile: resolvedTarget,
+        problemStatement: problemStatement.trim().slice(0, 2000),
+        errorContext:
+          typeof errorContext === 'string' && errorContext.trim()
+            ? errorContext.trim().slice(0, 2000)
+            : undefined,
+      });
+      res.json({ resolution });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to resolve repository problem';
+      const customStatus = (err as { statusCode?: number }).statusCode;
+      const status =
+        typeof customStatus === 'number' && customStatus >= 400 && customStatus < 600
+          ? customStatus
+          : message.includes('GEMINI_API_KEY')
+            ? 400
+            : 500;
+      res.status(status).json({ error: message });
+    }
+  });
+
+  app.post('/api/repos/verify-fix', (req, res) => {
+    try {
+      const { repoId, targetFile, resolvedCode, verificationTests } = req.body as {
+        repoId?: string;
+        targetFile?: string;
+        resolvedCode?: string;
+        verificationTests?: string;
+      };
+      if (
+        !repoId ||
+        typeof resolvedCode !== 'string' ||
+        typeof verificationTests !== 'string' ||
+        !resolvedCode.trim() ||
+        !verificationTests.trim()
+      ) {
+        res.status(400).json({
+          error: 'repoId, resolvedCode, and verificationTests are required',
+        });
+        return;
+      }
+      const repo = findRepositoryById(repoId);
+      if (!repo) {
+        res.status(404).json({ error: `Repository "${repoId}" not found` });
+        return;
+      }
+      const resolvedTarget =
+        typeof targetFile === 'string' && repo.sourceFiles.some((f) => f.path === targetFile)
+          ? targetFile
+          : repo.entryFile;
+      const verification = verifyProblemResolution(
+        repo,
+        resolvedTarget,
+        resolvedCode,
+        verificationTests,
+      );
+      res.json({ verification });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Verification failed',
+      });
+    }
+  });
+
   app.post('/api/pipeline/validate', (req, res) => {
     try {
       const { taskPackage } = req.body as { taskPackage?: TaskPackage };
@@ -92,7 +309,7 @@ async function startServer() {
         res.status(400).json({ error: 'Valid taskPackage payload with repoId is required' });
         return;
       }
-      const repo = getRepositoryById(taskPackage.repoId);
+      const repo = findRepositoryById(taskPackage.repoId);
       if (!repo) {
         res.status(404).json({ error: `Repository "${taskPackage.repoId}" not found` });
         return;
@@ -116,7 +333,7 @@ async function startServer() {
         res.status(400).json({ error: 'taskPackage and non-empty candidateCode are required' });
         return;
       }
-      const repo = getRepositoryById(taskPackage.repoId);
+      const repo = findRepositoryById(taskPackage.repoId);
       if (!repo) {
         res.status(404).json({ error: `Repository "${taskPackage.repoId}" not found` });
         return;
@@ -146,7 +363,7 @@ async function startServer() {
         res.status(400).json({ error: 'repoId is required' });
         return;
       }
-      const repo = getRepositoryById(repoId);
+      const repo = findRepositoryById(repoId);
       if (!repo) {
         res.status(404).json({ error: `Repository "${repoId}" not found` });
         return;

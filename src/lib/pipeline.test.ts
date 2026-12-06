@@ -7,8 +7,10 @@ import {
   runRepoBaselineTests,
   runTestSuiteInSandbox,
   validateTaskPackage,
+  verifyProblemResolution,
 } from './sandboxRunner';
 import { analyzeVariation, computeLineDiff } from './variationAnalyzer';
+import { parseGithubRepoInput } from '../server/githubImporter';
 
 test('all 3 sample repositories pass their baseline regression test suites', () => {
   for (const repo of SAMPLE_REPOSITORIES) {
@@ -103,4 +105,67 @@ test('computeLineDiff accurately marks added and removed lines', () => {
   assert.equal(diff.filter((d) => d.type === 'context').length, 1);
   assert.equal(diff.filter((d) => d.type === 'removed').length, 1);
   assert.equal(diff.filter((d) => d.type === 'added').length, 2);
+});
+
+test('sandbox supports .js ESM imports to .ts files and node:test / vitest shims', () => {
+  const res = runTestSuiteInSandbox(
+    'GitHub Style Test',
+    {
+      'src/helper.ts': 'export function double(n: number) { return n * 2; }',
+      'src/index.ts': 'import { double } from "./helper.js"; export function quad(n: number) { return double(double(n)); }',
+    },
+    'tests/index.test.ts',
+    `import { describe, it, expect } from 'vitest';
+     import assert from 'node:assert/strict';
+     import { quad } from '../src/index.js';
+     describe('quad', () => {
+       it('multiplies by 4', () => {
+         expect(quad(3)).toBe(12);
+         assert.equal(quad(0), 0);
+       });
+     });`,
+  );
+  assert.equal(res.passed, true, `Expected sandbox run to pass, got: ${res.compileError}`);
+  assert.equal(res.passedCount, 1);
+});
+
+test('verifyProblemResolution confirms original fails and resolved code passes without regression', () => {
+  const repo = SAMPLE_REPOSITORIES[0];
+  const original = repo.sourceFiles.find((f) => f.path === repo.entryFile)!.content;
+  const resolved = original.replace(
+    'getSummary(): CartSummary {',
+    'clear(): void { this.items.clear(); }\n\n  getSummary(): CartSummary {',
+  );
+  const verification = verifyProblemResolution(
+    repo,
+    repo.entryFile,
+    resolved,
+    `import { ShoppingCart } from '../src/cart';
+     test('clear empties all items', () => {
+       const cart = new ShoppingCart();
+       cart.addItem({ sku: 'A', name: 'Item', category: 'general', unitPriceCents: 100, quantity: 2 });
+       (cart as unknown as { clear: () => void }).clear();
+       assert.equal(cart.getItems().length, 0);
+     });`,
+  );
+  assert.equal(verification.overallPassed, true);
+  assert.equal(verification.originalFailsProblemTest, true);
+  assert.equal(verification.resolvedPassesProblemTest, true);
+  assert.equal(verification.resolvedPassesRegression, true);
+});
+
+test('parseGithubRepoInput parses URLs, branch paths, and owner/repo slugs', () => {
+  const a = parseGithubRepoInput('https://github.com/octocat/Hello-World.git');
+  assert.equal(a.owner, 'octocat');
+  assert.equal(a.repo, 'Hello-World');
+  assert.equal(a.cloneUrl, 'https://github.com/octocat/Hello-World.git');
+
+  const b = parseGithubRepoInput('https://github.com/vercel/ms/tree/main');
+  assert.equal(b.owner, 'vercel');
+  assert.equal(b.repo, 'ms');
+  assert.equal(b.branch, 'main');
+
+  const c = parseGithubRepoInput('GSWAYAM9/bench-forge');
+  assert.equal(c.owner, 'GSWAYAM9');
+  assert.equal(c.repo, 'bench-forge');
 });

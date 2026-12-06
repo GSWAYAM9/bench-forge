@@ -1,13 +1,20 @@
 import {
   BookOpen,
   FolderGit2,
+  GitBranch,
   Layers,
   Play,
+  Wrench,
   X,
 } from 'lucide-react';
 import type { RepositorySnapshot } from '../lib/types';
 
-export type WorkspaceSection = 'packages' | 'generator' | 'repositories' | 'methodology';
+export type WorkspaceSection =
+  | 'packages'
+  | 'generator'
+  | 'resolver'
+  | 'repositories'
+  | 'methodology';
 
 interface SidebarNavProps {
   activeSection: WorkspaceSection;
@@ -27,6 +34,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'packages', label: 'Task Packages', icon: Layers },
   { id: 'generator', label: 'Pipeline Generator', icon: Play },
+  { id: 'resolver', label: 'Resolve Problem', icon: Wrench },
   { id: 'repositories', label: 'Repositories', icon: FolderGit2 },
   { id: 'methodology', label: 'Methodology', icon: BookOpen },
 ];
@@ -118,7 +126,12 @@ export function SidebarNav({
                       isSelected ? 'bg-slate-100 text-slate-900' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
                     }`}
                   >
-                    <div className="text-sm font-medium text-slate-900 truncate">{repo.name}</div>
+                    <div className="flex items-center gap-1.5 text-sm font-medium text-slate-900 truncate">
+                      {repo.sourceType === 'github' && (
+                        <GitBranch className="h-3 w-3 text-blue-700 shrink-0" aria-hidden="true" />
+                      )}
+                      <span className="truncate">{repo.name}</span>
+                    </div>
                     <div className="text-xs font-mono text-slate-500 tabular-nums truncate">
                       {repo.versionTag} · {repo.commitSha}
                     </div>

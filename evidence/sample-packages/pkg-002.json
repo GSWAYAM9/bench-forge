@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "exportedAt": "2026-12-06T15:21:37.102Z",
+  "exportedAt": "2026-12-06T16:34:17.637Z",
   "taskPackage": {
     "id": "PKG-002",
     "title": "Multi-SKU Bundle Pricing with Optimal Conflict Resolution",
@@ -62,11 +62,11 @@
     ],
     "lastValidation": {
       "packageId": "PKG-002",
-      "validatedAt": "2026-12-06T15:21:37.102Z",
+      "validatedAt": "2026-12-06T16:34:17.637Z",
       "overallPassed": true,
       "gatesPassed": 5,
       "totalGates": 5,
-      "totalDurationMs": 45.8,
+      "totalDurationMs": 60.2,
       "gates": [
         {
           "id": "baseline_regression",
@@ -74,7 +74,7 @@
           "expected": "Existing regression suite passes on base snapshot",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 5.3
+          "durationMs": 7.1
         },
         {
           "id": "fail_to_pass",
@@ -82,7 +82,7 @@
           "expected": "New feature tests fail against unmodified base snapshot",
           "passed": true,
           "detail": "Confirmed missing feature (3/4 failed on base)",
-          "durationMs": 6.5
+          "durationMs": 7.8
         },
         {
           "id": "reference_feature",
@@ -90,7 +90,7 @@
           "expected": "Reference implementation passes all feature tests",
           "passed": true,
           "detail": "4/4 feature tests passed",
-          "durationMs": 13.7
+          "durationMs": 22
         },
         {
           "id": "reference_regression",
@@ -106,7 +106,7 @@
           "expected": "Feature tests catch every injected behavioral mutant",
           "passed": true,
           "detail": "2/2 behavioral mutants killed",
-          "durationMs": 14.4
+          "durationMs": 17.1
         }
       ],
       "baselineRegressionSuite": {
@@ -115,17 +115,17 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 5.3,
+        "durationMs": 7.1,
         "cases": [
           {
             "name": "calculates subtotal, tax, and total for multiple items",
             "passed": true,
-            "durationMs": 0.2
+            "durationMs": 0.4
           },
           {
             "name": "merges quantities when adding duplicate SKU and removes on zero update",
             "passed": true,
-            "durationMs": 0.3
+            "durationMs": 0.2
           },
           {
             "name": "rejects invalid unit prices, quantities, and tax rates",
@@ -140,30 +140,30 @@
         "total": 4,
         "passedCount": 1,
         "failedCount": 3,
-        "durationMs": 6.5,
+        "durationMs": 7.8,
         "cases": [
           {
             "name": "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
             "passed": false,
-            "durationMs": 0.4,
+            "durationMs": 0.8,
             "error": "TypeError: cart.registerBundle is not a function"
           },
           {
             "name": "prevents double-counting a single shared SKU across overlapping bundles",
             "passed": false,
-            "durationMs": 0.3,
+            "durationMs": 0.7,
             "error": "TypeError: cart.registerBundle is not a function"
           },
           {
             "name": "applies multiple instances of a bundle proportionally to bottleneck SKU quantity",
             "passed": false,
-            "durationMs": 0.3,
+            "durationMs": 0.5,
             "error": "TypeError: cart.registerBundle is not a function"
           },
           {
             "name": "rejects invalid empty or non-positive bundle rules",
             "passed": true,
-            "durationMs": 0.2
+            "durationMs": 0.3
           }
         ]
       },
@@ -173,12 +173,12 @@
         "total": 4,
         "passedCount": 4,
         "failedCount": 0,
-        "durationMs": 13.7,
+        "durationMs": 22,
         "cases": [
           {
             "name": "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
             "passed": true,
-            "durationMs": 6
+            "durationMs": 13.8
           },
           {
             "name": "prevents double-counting a single shared SKU across overlapping bundles",
@@ -188,7 +188,7 @@
           {
             "name": "applies multiple instances of a bundle proportionally to bottleneck SKU quantity",
             "passed": true,
-            "durationMs": 0.4
+            "durationMs": 0.5
           },
           {
             "name": "rejects invalid empty or non-positive bundle rules",
@@ -232,7 +232,7 @@
           "failedTests": [
             "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher"
           ],
-          "durationMs": 6.2
+          "durationMs": 8.4
         },
         {
           "mutantId": "MUT-002-B",
@@ -244,7 +244,7 @@
             "selects two smaller non-overlapping bundles over one larger conflicting bundle when total savings are higher",
             "prevents double-counting a single shared SKU across overlapping bundles"
           ],
-          "durationMs": 8.2
+          "durationMs": 8.7
         }
       ]
     }

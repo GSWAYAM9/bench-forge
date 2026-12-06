@@ -1,5 +1,6 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { Type } from '@google/genai';
 import type {
+  PipelineStageLog,
   RepositorySnapshot,
   TaskDifficulty,
   TaskPackage,
@@ -7,130 +8,7 @@ import type {
   VariationAxis,
 } from '../lib/types.ts';
 import { validateTaskPackage } from '../lib/sandboxRunner.ts';
-
-const MAX_RETRIES = 1;
-const RETRY_DELAYS_MS = [1000];
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function formatGeminiError(err: unknown): { message: string; retryable: boolean; statusCode: number } {
-  const raw = err instanceof Error ? err.message : String(err);
-  let parsedCode: number | undefined;
-  let parsedMessage = raw;
-  let parsedStatus = '';
-
-  try {
-    const obj = JSON.parse(raw) as { error?: { code?: number; message?: string; status?: string } };
-    if (obj?.error) {
-      parsedCode = obj.error.code;
-      parsedMessage = obj.error.message ?? raw;
-      parsedStatus = obj.error.status ?? '';
-    }
-  } catch {
-    // Plain error string
-  }
-
-  const lower = `${parsedStatus} ${parsedMessage}`.toLowerCase();
-  if (parsedCode === 503 || lower.includes('unavailable') || lower.includes('high demand')) {
-    return {
-      message:
-        'Gemini is temporarily experiencing high demand (503). Automatic retries were attempted—please click Generate again in a few seconds.',
-      retryable: true,
-      statusCode: 503,
-    };
-  }
-  if (parsedCode === 429 || lower.includes('resource_exhausted') || lower.includes('quota')) {
-    return {
-      message:
-        'Gemini rate limit reached (429). Wait a moment and retry, or check your quota in Settings > Secrets.',
-      retryable: true,
-      statusCode: 429,
-    };
-  }
-  if (parsedCode === 400 || parsedCode === 403 || lower.includes('api_key_invalid') || lower.includes('permission_denied')) {
-    return {
-      message:
-        'Gemini API authentication failed. Please verify your GEMINI_API_KEY in Settings > Secrets.',
-      retryable: false,
-      statusCode: parsedCode ?? 403,
-    };
-  }
-  return {
-    message: parsedMessage,
-    retryable: parsedCode !== undefined && parsedCode >= 500,
-    statusCode: parsedCode && parsedCode >= 400 && parsedCode < 600 ? parsedCode : 500,
-  };
-}
-
-async function generateStructuredJson(
-  ai: GoogleGenAI,
-  contents: string,
-  systemInstruction: string,
-  preferredModel?: string,
-): Promise<{ text: string; modelUsed: string }> {
-  const candidateModels =
-    preferredModel === 'gemini-3.1-flash-lite'
-      ? (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const)
-      : (['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const);
-  let lastFormatted: { message: string; retryable: boolean; statusCode: number } | null = null;
-
-  for (const model of candidateModels) {
-    const isLastModel = model === candidateModels[candidateModels.length - 1];
-    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
-      try {
-        const config =
-          model === 'gemini-4-hydrogen'
-            ? {
-                systemInstruction,
-                responseMimeType: 'application/json',
-                responseSchema: TASK_PACKAGE_SCHEMA,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-              }
-            : {
-                systemInstruction,
-                responseMimeType: 'application/json',
-                responseSchema: TASK_PACKAGE_SCHEMA,
-              };
-
-        const response = await ai.models.generateContent({
-          model,
-          contents,
-          config,
-        });
-        const text = (response.text ?? '').trim();
-        if (!text) {
-          throw new Error('Gemini API returned an empty response during task synthesis.');
-        }
-        return { text, modelUsed: model };
-      } catch (err) {
-        const formatted = formatGeminiError(err);
-        lastFormatted = formatted;
-        // Immediately fail over to the fallback model on 503 high demand
-        if (formatted.statusCode === 503 && !isLastModel) {
-          break;
-        }
-        if (formatted.retryable && attempt < MAX_RETRIES) {
-          await sleep(RETRY_DELAYS_MS[attempt] ?? 1000);
-          continue;
-        }
-        if (!isLastModel && formatted.retryable) {
-          break;
-        }
-        const wrapped = new Error(formatted.message) as Error & { statusCode?: number };
-        wrapped.statusCode = formatted.statusCode;
-        throw wrapped;
-      }
-    }
-  }
-
-  const fallback = new Error(lastFormatted?.message ?? 'Gemini generation failed') as Error & {
-    statusCode?: number;
-  };
-  fallback.statusCode = lastFormatted?.statusCode ?? 500;
-  throw fallback;
-}
+import { generateStructuredJson, getGeminiClient } from './geminiClient.ts';
 
 export interface GenerateTaskInput {
   repo: RepositorySnapshot;
@@ -139,13 +17,6 @@ export interface GenerateTaskInput {
   customDirective?: string;
   existingTitles?: string[];
   nextId: string;
-}
-
-export interface PipelineStageLog {
-  stage: string;
-  status: 'completed' | 'repaired' | 'warning';
-  durationMs: number;
-  summary: string;
 }
 
 export interface GeneratedTaskResult {
@@ -243,30 +114,29 @@ const TASK_PACKAGE_SCHEMA = {
   ],
 };
 
-function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
-    throw new Error(
-      'GEMINI_API_KEY is not configured on the server. Add your Gemini API key in Settings > Secrets to run live task generation.',
-    );
+function buildSupportingContext(repo: RepositorySnapshot): string {
+  const others = repo.sourceFiles.filter((f) => f.path !== repo.entryFile);
+  if (others.length === 0) return '';
+  let budget = 14000;
+  const snippets: string[] = [];
+  for (const file of others) {
+    if (budget <= 0) break;
+    const chunk = file.content.slice(0, Math.min(file.content.length, 4000, budget));
+    snippets.push(`--- SUPPORTING FILE (${file.path}) ---\n${chunk}`);
+    budget -= chunk.length;
   }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
+  return snippets.length > 0 ? `\n${snippets.join('\n\n')}\n` : '';
 }
 
 function buildGenerationPrompt(input: GenerateTaskInput): string {
   const entrySource = input.repo.sourceFiles.find((f) => f.path === input.repo.entryFile)?.content ?? '';
-  const entryImportPath = '../' + input.repo.entryFile.replace(/\.ts$/, '');
+  const entryImportPath =
+    '../' + input.repo.entryFile.replace(/\.(ts|tsx|js|jsx|mjs|mts)$/i, '');
   const existingNote =
     input.existingTitles && input.existingTitles.length > 0
       ? `Avoid duplicating or merely renaming these existing tasks:\n- ${input.existingTitles.join('\n- ')}`
       : '';
+  const supportingContext = buildSupportingContext(input.repo);
 
   return `You are designing a realistic, self-contained coding evaluation task package for an AI coding benchmark.
 
@@ -279,9 +149,9 @@ ${existingNote}
 
 --- BASE SOURCE (${input.repo.entryFile}) ---
 ${entrySource}
-
+${supportingContext}
 --- EXISTING REGRESSION TESTS (${input.repo.regressionTestFile.path}) ---
-${input.repo.regressionTestFile.content}
+${input.repo.regressionTestFile.content || '// No existing regression tests supplied.'}
 
 CRITICAL EXECUTION RULES (our server validates your output immediately in an isolated TypeScript VM):
 1. Do NOT import any external npm packages or Node built-ins (no "node:test", no "node:assert", no "fs").
@@ -399,6 +269,7 @@ export async function generateAndValidateTaskPackage(
     ai,
     buildGenerationPrompt(input),
     'You are a principal software evaluation engineer building deterministic, self-contained TypeScript coding benchmark tasks. Output strictly valid JSON matching the schema.',
+    TASK_PACKAGE_SCHEMA,
   );
 
   let parsed: RawGeminiPackage;
@@ -436,6 +307,7 @@ export async function generateAndValidateTaskPackage(
         ai,
         buildRepairPrompt(input, parsed, validation),
         'You are repairing a TypeScript coding benchmark task package based on real sandbox test failures. Return strictly valid JSON matching the schema.',
+        TASK_PACKAGE_SCHEMA,
         synthesis.modelUsed,
       );
       const repairedParsed = JSON.parse(repair.text) as RawGeminiPackage;

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
   Download,
+  GitBranch,
   Loader2,
   Play,
   XCircle,
@@ -38,6 +39,7 @@ interface PipelineGeneratorProps {
   onPackageCreated: (pkg: TaskPackage) => void;
   onInspectPackage: (pkgId: string) => void;
   onExportPackage: (pkg: TaskPackage) => void;
+  onOpenImportGithub?: () => void;
 }
 
 const AXIS_DESCRIPTIONS: Record<VariationAxis, string> = {
@@ -68,6 +70,11 @@ const REPO_DIRECTIVES: Record<string, string[]> = {
   ],
 };
 
+const GENERIC_GITHUB_DIRECTIVES = [
+  'Add strict input validation and deterministic error semantics while preserving existing exports',
+  'Add bounded rollback or idempotent state transitions with edge-case guard coverage',
+];
+
 export function PipelineGenerator({
   repositories,
   existingPackages,
@@ -75,10 +82,17 @@ export function PipelineGenerator({
   onPackageCreated,
   onInspectPackage,
   onExportPackage,
+  onOpenImportGithub,
 }: PipelineGeneratorProps) {
   const [selectedRepoId, setSelectedRepoId] = useState<string>(
     initialRepoId || repositories[0]?.id || '',
   );
+
+  useEffect(() => {
+    if (initialRepoId && repositories.some((r) => r.id === initialRepoId)) {
+      setSelectedRepoId(initialRepoId);
+    }
+  }, [initialRepoId, repositories]);
   const [variationAxis, setVariationAxis] = useState<VariationAxis>(
     'Boundary & Rollback Semantics',
   );
@@ -90,7 +104,7 @@ export function PipelineGenerator({
   const [result, setResult] = useState<GeneratedResult | null>(null);
 
   const selectedRepo = repositories.find((r) => r.id === selectedRepoId) ?? repositories[0];
-  const repoDirectives = REPO_DIRECTIVES[selectedRepo?.id ?? ''] ?? REPO_DIRECTIVES['repo-cart-core'];
+  const repoDirectives = REPO_DIRECTIVES[selectedRepo?.id ?? ''] ?? GENERIC_GITHUB_DIRECTIVES;
 
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -149,9 +163,21 @@ export function PipelineGenerator({
           className="lg:col-span-7 bg-white border border-slate-200 rounded-lg p-5 space-y-4"
         >
           <div className="space-y-1.5">
-            <label htmlFor="repo-select" className="block text-sm font-medium text-slate-900">
-              Target Repository Snapshot
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="repo-select" className="block text-sm font-medium text-slate-900">
+                Target Repository Snapshot
+              </label>
+              {onOpenImportGithub && (
+                <button
+                  type="button"
+                  onClick={onOpenImportGithub}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:text-blue-900 hover:underline"
+                >
+                  <GitBranch className="h-3 w-3" aria-hidden="true" />
+                  <span>Import from GitHub</span>
+                </button>
+              )}
+            </div>
             <select
               id="repo-select"
               value={selectedRepoId}
@@ -163,6 +189,7 @@ export function PipelineGenerator({
             >
               {repositories.map((repo) => (
                 <option key={repo.id} value={repo.id}>
+                  {repo.sourceType === 'github' ? '[GitHub] ' : ''}
                   {repo.name} ({repo.slug}@{repo.versionTag} · {repo.commitSha})
                 </option>
               ))}

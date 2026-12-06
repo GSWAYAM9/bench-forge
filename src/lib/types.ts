@@ -23,6 +23,11 @@ export interface RepositorySnapshot {
   entryFile: string;
   sourceFiles: RepoFile[];
   regressionTestFile: RepoFile;
+  sourceType?: 'builtin' | 'github';
+  githubUrl?: string;
+  branch?: string;
+  availableTestFiles?: RepoFile[];
+  externalDependencies?: string[];
 }
 
 export interface FaultMutant {
@@ -135,4 +140,40 @@ export interface VariationMetrics {
     axisDiffers: boolean;
     behavioralDistance: number;
   }>;
+}
+
+export interface PipelineStageLog {
+  stage: string;
+  status: 'completed' | 'repaired' | 'warning';
+  durationMs: number;
+  summary: string;
+}
+
+export interface ProblemVerificationReport {
+  overallPassed: boolean;
+  originalFailsProblemTest: boolean;
+  resolvedPassesProblemTest: boolean;
+  resolvedPassesRegression: boolean;
+  hasRegressionSuite: boolean;
+  originalProblemSuite: SuiteRunResult;
+  resolvedProblemSuite: SuiteRunResult;
+  resolvedRegressionSuite: SuiteRunResult;
+  durationMs: number;
+}
+
+export interface ProblemResolutionResult {
+  id: string;
+  repoId: string;
+  repoSlug: string;
+  targetFile: string;
+  problemStatement: string;
+  diagnosis: string;
+  fixSummary: string[];
+  originalCode: string;
+  resolvedCode: string;
+  verificationTests: string;
+  modelUsed: string;
+  repairAttempted: boolean;
+  stages: PipelineStageLog[];
+  verification: ProblemVerificationReport;
 }

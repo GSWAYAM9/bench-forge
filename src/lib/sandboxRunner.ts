@@ -5,6 +5,7 @@ import type {
   CandidateEvaluationReport,
   GateCheckResult,
   MutantValidationResult,
+  ProblemVerificationReport,
   RepositorySnapshot,
   SuiteRunResult,
   TaskPackage,
@@ -38,7 +39,13 @@ function createSafeAssert() {
     );
   };
 
-  return {
+  const assertFn = (value: unknown, message?: string) => {
+    if (!value) {
+      throw new Error(message ?? `Expected truthy value, received ${JSON.stringify(value)}`);
+    }
+  };
+
+  return Object.assign(assertFn, {
     equal(actual: unknown, expected: unknown, message?: string) {
       if (!Object.is(actual, expected)) {
         throw new Error(
@@ -46,7 +53,19 @@ function createSafeAssert() {
         );
       }
     },
+    strictEqual(actual: unknown, expected: unknown, message?: string) {
+      if (!Object.is(actual, expected)) {
+        throw new Error(
+          message ?? `Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
+        );
+      }
+    },
     notEqual(actual: unknown, unexpected: unknown, message?: string) {
+      if (Object.is(actual, unexpected)) {
+        throw new Error(message ?? `Expected value not to equal ${JSON.stringify(unexpected)}`);
+      }
+    },
+    notStrictEqual(actual: unknown, unexpected: unknown, message?: string) {
       if (Object.is(actual, unexpected)) {
         throw new Error(message ?? `Expected value not to equal ${JSON.stringify(unexpected)}`);
       }
@@ -59,28 +78,194 @@ function createSafeAssert() {
         );
       }
     },
-    ok(value: unknown, message?: string) {
-      if (!value) {
-        throw new Error(message ?? `Expected truthy value, received ${JSON.stringify(value)}`);
+    deepStrictEqual(actual: unknown, expected: unknown, message?: string) {
+      if (!deepEqualCheck(actual, expected)) {
+        throw new Error(
+          message ??
+            `Deep equality failed. Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
+        );
       }
     },
-    throws(fn: () => unknown, message?: string) {
+    ok(value: unknown, message?: string) {
+      assertFn(value, message);
+    },
+    throws(fn: () => unknown, message?: string | RegExp | Error) {
       let threw = false;
+      let caught: unknown;
       try {
         fn();
-      } catch {
+      } catch (err) {
         threw = true;
+        caught = err;
       }
       if (!threw) {
-        throw new Error(message ?? 'Expected function to throw an error, but it did not throw');
+        throw new Error(
+          typeof message === 'string'
+            ? message
+            : 'Expected function to throw an error, but it did not throw',
+        );
+      }
+      if (message instanceof RegExp) {
+        const msg = caught instanceof Error ? caught.message : String(caught);
+        if (!message.test(msg)) {
+          throw new Error(`Expected error matching ${message}, received "${msg}"`);
+        }
       }
     },
+    fail(message?: string) {
+      throw new Error(message ?? 'Assertion failed');
+    },
+    __deepEqualCheck: deepEqualCheck,
+  });
+}
+
+function createSafeExpect(safeAssert: ReturnType<typeof createSafeAssert>) {
+  const buildMatchers = (actual: unknown, negated: boolean) => {
+    const check = (cond: boolean, msg: string) => {
+      if (negated ? cond : !cond) {
+        throw new Error(negated ? `Expected NOT: ${msg}` : msg);
+      }
+    };
+    return {
+      toBe(expected: unknown) {
+        check(Object.is(actual, expected), `Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`);
+      },
+      toEqual(expected: unknown) {
+        check(
+          safeAssert.__deepEqualCheck(actual, expected),
+          `Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
+        );
+      },
+      toStrictEqual(expected: unknown) {
+        check(
+          safeAssert.__deepEqualCheck(actual, expected),
+          `Expected ${JSON.stringify(expected)}, received ${JSON.stringify(actual)}`,
+        );
+      },
+      toBeTruthy() {
+        check(Boolean(actual), `Expected truthy value, received ${JSON.stringify(actual)}`);
+      },
+      toBeFalsy() {
+        check(!actual, `Expected falsy value, received ${JSON.stringify(actual)}`);
+      },
+      toBeNull() {
+        check(actual === null, `Expected null, received ${JSON.stringify(actual)}`);
+      },
+      toBeUndefined() {
+        check(actual === undefined, `Expected undefined, received ${JSON.stringify(actual)}`);
+      },
+      toBeDefined() {
+        check(actual !== undefined, 'Expected value to be defined');
+      },
+      toContain(item: unknown) {
+        const contains =
+          typeof actual === 'string'
+            ? actual.includes(String(item))
+            : Array.isArray(actual)
+              ? actual.some((el) => safeAssert.__deepEqualCheck(el, item))
+              : false;
+        check(contains, `Expected ${JSON.stringify(actual)} to contain ${JSON.stringify(item)}`);
+      },
+      toHaveLength(len: number) {
+        const actualLen = (actual as { length?: number } | null)?.length;
+        check(actualLen === len, `Expected length ${len}, received ${String(actualLen)}`);
+      },
+      toBeGreaterThan(n: number) {
+        check(typeof actual === 'number' && actual > n, `Expected ${String(actual)} > ${n}`);
+      },
+      toBeGreaterThanOrEqual(n: number) {
+        check(typeof actual === 'number' && actual >= n, `Expected ${String(actual)} >= ${n}`);
+      },
+      toBeLessThan(n: number) {
+        check(typeof actual === 'number' && actual < n, `Expected ${String(actual)} < ${n}`);
+      },
+      toBeLessThanOrEqual(n: number) {
+        check(typeof actual === 'number' && actual <= n, `Expected ${String(actual)} <= ${n}`);
+      },
+      toMatch(pattern: RegExp | string) {
+        const str = String(actual);
+        const matched = typeof pattern === 'string' ? str.includes(pattern) : pattern.test(str);
+        check(matched, `Expected "${str}" to match ${String(pattern)}`);
+      },
+      toThrow(expected?: string | RegExp) {
+        if (typeof actual !== 'function') {
+          throw new Error('expect(...).toThrow() requires a function');
+        }
+        let threw = false;
+        let caught: unknown;
+        try {
+          (actual as () => unknown)();
+        } catch (err) {
+          threw = true;
+          caught = err;
+        }
+        const msg = caught instanceof Error ? caught.message : String(caught);
+        const matches =
+          threw &&
+          (!expected ||
+            (typeof expected === 'string' ? msg.includes(expected) : expected.test(msg)));
+        check(matches, expected ? `Expected function to throw matching ${String(expected)}, got "${msg}"` : 'Expected function to throw');
+      },
+      toThrowError(expected?: string | RegExp) {
+        if (typeof actual !== 'function') {
+          throw new Error('expect(...).toThrowError() requires a function');
+        }
+        let threw = false;
+        let caught: unknown;
+        try {
+          (actual as () => unknown)();
+        } catch (err) {
+          threw = true;
+          caught = err;
+        }
+        const msg = caught instanceof Error ? caught.message : String(caught);
+        const matches =
+          threw &&
+          (!expected ||
+            (typeof expected === 'string' ? msg.includes(expected) : expected.test(msg)));
+        check(matches, expected ? `Expected function to throw matching ${String(expected)}, got "${msg}"` : 'Expected function to throw');
+      },
+      toBeInstanceOf(ctor: new (...args: unknown[]) => unknown) {
+        check(
+          typeof ctor === 'function' && actual instanceof ctor,
+          `Expected value to be instance of ${ctor?.name ?? 'constructor'}`,
+        );
+      },
+      toBeNaN() {
+        check(typeof actual === 'number' && Number.isNaN(actual), `Expected NaN, received ${String(actual)}`);
+      },
+      toBeCloseTo(expected: number, numDigits = 2) {
+        const diff = typeof actual === 'number' ? Math.abs(expected - actual) : Infinity;
+        const tol = Math.pow(10, -numDigits) / 2;
+        check(diff < tol, `Expected ${String(actual)} to be close to ${expected}`);
+      },
+      toMatchObject(subset: Record<string, unknown>) {
+        const isObj = typeof actual === 'object' && actual !== null;
+        const matches =
+          isObj &&
+          Object.entries(subset).every(([k, v]) =>
+            safeAssert.__deepEqualCheck((actual as Record<string, unknown>)[k], v),
+          );
+        check(matches, `Expected ${JSON.stringify(actual)} to match ${JSON.stringify(subset)}`);
+      },
+    };
   };
+
+  return (actual: unknown) => ({
+    ...buildMatchers(actual, false),
+    not: buildMatchers(actual, true),
+  });
 }
 
 function compileTypeScriptToCjs(code: string, filename: string): string {
+  const lower = filename.toLowerCase();
+  const loader = lower.endsWith('.json')
+    ? 'json'
+    : lower.endsWith('.tsx') || lower.endsWith('.jsx')
+      ? 'tsx'
+      : 'ts';
   const result = transformSync(code, {
-    loader: 'ts',
+    loader,
     format: 'cjs',
     target: 'es2022',
     sourcefile: filename,
@@ -101,22 +286,17 @@ export function runTestSuiteInSandbox(
   }
 
   const compiledCache = new Map<string, string>();
-  try {
-    for (const [filePath, content] of normalizedFiles.entries()) {
-      compiledCache.set(filePath, compileTypeScriptToCjs(content, filePath));
+  const compileVirtualFile = (normalizedPath: string): string => {
+    const cached = compiledCache.get(normalizedPath);
+    if (cached !== undefined) return cached;
+    const raw = normalizedFiles.get(normalizedPath);
+    if (raw === undefined) {
+      throw new Error(`Virtual file "${normalizedPath}" not found`);
     }
-  } catch (err) {
-    return {
-      suiteName,
-      passed: false,
-      total: 0,
-      passedCount: 0,
-      failedCount: 1,
-      durationMs: Math.round((performance.now() - startAll) * 10) / 10,
-      compileError: err instanceof Error ? err.message : String(err),
-      cases: [],
-    };
-  }
+    const compiled = compileTypeScriptToCjs(raw, normalizedPath);
+    compiledCache.set(normalizedPath, compiled);
+    return compiled;
+  };
 
   let compiledTest: string;
   try {
@@ -136,7 +316,37 @@ export function runTestSuiteInSandbox(
 
   const moduleExportsCache = new Map<string, unknown>();
   const registeredTests: Array<{ name: string; fn: () => void }> = [];
+  const suiteStack: string[] = [];
+  const beforeEachStack: Array<() => void> = [];
   const safeAssert = createSafeAssert();
+  const safeExpect = createSafeExpect(safeAssert);
+
+  const registerTest = (name: string, fn: () => void) => {
+    const fullName = suiteStack.length > 0 ? `${suiteStack.join(' > ')} > ${name}` : name;
+    const hooks = [...beforeEachStack];
+    registeredTests.push({
+      name: fullName,
+      fn: () => {
+        for (const hook of hooks) hook();
+        fn();
+      },
+    });
+  };
+
+  const registerDescribe = (name: string, fn: () => void) => {
+    suiteStack.push(name);
+    const prevHookLen = beforeEachStack.length;
+    try {
+      fn();
+    } finally {
+      beforeEachStack.length = prevHookLen;
+      suiteStack.pop();
+    }
+  };
+
+  const registerBeforeEach = (fn: () => void) => {
+    beforeEachStack.push(fn);
+  };
 
   const sandboxGlobals: Record<string, unknown> = {
     Math,
@@ -156,6 +366,12 @@ export function runTestSuiteInSandbox(
     TypeError,
     RangeError,
     SyntaxError,
+    Promise,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    structuredClone,
     parseInt,
     parseFloat,
     isNaN,
@@ -169,14 +385,43 @@ export function runTestSuiteInSandbox(
       error: () => {},
     },
     assert: safeAssert,
-    test: (name: string, fn: () => void) => {
-      registeredTests.push({ name, fn });
-    },
+    expect: safeExpect,
+    test: registerTest,
+    it: registerTest,
+    describe: registerDescribe,
+    beforeEach: registerBeforeEach,
   };
 
   const context = vm.createContext(sandboxGlobals, {
     codeGeneration: { strings: false, wasm: false },
   });
+
+  const virtualBuiltins: Record<string, unknown> = {
+    'node:test': Object.assign(registerTest, {
+      default: registerTest,
+      test: registerTest,
+      it: registerTest,
+      describe: registerDescribe,
+      suite: registerDescribe,
+      beforeEach: registerBeforeEach,
+    }),
+    'node:assert': safeAssert,
+    'node:assert/strict': safeAssert,
+    vitest: {
+      test: registerTest,
+      it: registerTest,
+      describe: registerDescribe,
+      beforeEach: registerBeforeEach,
+      expect: safeExpect,
+    },
+    '@jest/globals': {
+      test: registerTest,
+      it: registerTest,
+      describe: registerDescribe,
+      beforeEach: registerBeforeEach,
+      expect: safeExpect,
+    },
+  };
 
   const resolveVirtualModule = (fromFile: string, request: string): string => {
     if (!request.startsWith('.')) {
@@ -184,9 +429,25 @@ export function runTestSuiteInSandbox(
     }
     const baseDir = path.posix.dirname(normalizeVirtualPath(fromFile));
     const joined = normalizeVirtualPath(path.posix.join(baseDir, request));
-    const candidates = [joined, `${joined}.ts`, `${joined}.js`, `${joined}/index.ts`];
+    const stem = joined.replace(/\.(js|jsx|mjs|cjs|ts|tsx|mts|cts)$/i, '');
+    const candidates = [
+      joined,
+      `${joined}.ts`,
+      `${joined}.tsx`,
+      `${joined}.js`,
+      `${joined}.jsx`,
+      `${joined}.mjs`,
+      `${joined}.mts`,
+      `${stem}.ts`,
+      `${stem}.tsx`,
+      `${stem}.mts`,
+      `${stem}.js`,
+      `${joined}/index.ts`,
+      `${joined}/index.tsx`,
+      `${joined}/index.js`,
+    ];
     for (const candidate of candidates) {
-      if (compiledCache.has(candidate)) {
+      if (normalizedFiles.has(candidate)) {
         return candidate;
       }
     }
@@ -198,14 +459,14 @@ export function runTestSuiteInSandbox(
     if (moduleExportsCache.has(normalized)) {
       return moduleExportsCache.get(normalized);
     }
-    const code = compiledCache.get(normalized);
-    if (code === undefined) {
-      throw new Error(`Virtual file "${normalized}" not found`);
-    }
+    const code = compileVirtualFile(normalized);
     const mod = { exports: {} as Record<string, unknown> };
     moduleExportsCache.set(normalized, mod.exports);
 
     const localRequire = (req: string) => {
+      if (Object.prototype.hasOwnProperty.call(virtualBuiltins, req)) {
+        return virtualBuiltins[req];
+      }
       const target = resolveVirtualModule(normalized, req);
       return loadVirtualModule(target);
     };
@@ -227,6 +488,9 @@ export function runTestSuiteInSandbox(
     const normalizedTestPath = normalizeVirtualPath(testFilePath);
     const mod = { exports: {} as Record<string, unknown> };
     const localRequire = (req: string) => {
+      if (Object.prototype.hasOwnProperty.call(virtualBuiltins, req)) {
+        return virtualBuiltins[req];
+      }
       const target = resolveVirtualModule(normalizedTestPath, req);
       return loadVirtualModule(target);
     };
@@ -496,5 +760,64 @@ export function evaluateCandidateCode(
     featureSuite,
     regressionSuite,
     totalDurationMs: Math.round((performance.now() - start) * 10) / 10,
+  };
+}
+
+export function verifyProblemResolution(
+  repo: RepositorySnapshot,
+  targetFile: string,
+  resolvedCode: string,
+  verificationTests: string,
+): ProblemVerificationReport {
+  const start = performance.now();
+  const baseFiles = buildVirtualFileMap(repo);
+  const resolvedFiles = buildVirtualFileMap(repo, targetFile, resolvedCode);
+
+  const originalProblemSuite = runTestSuiteInSandbox(
+    'Problem Reproduction on Original Code',
+    baseFiles,
+    'tests/problem-verification.test.ts',
+    verificationTests,
+  );
+  const resolvedProblemSuite = runTestSuiteInSandbox(
+    'Problem Verification on Resolved Code',
+    resolvedFiles,
+    'tests/problem-verification.test.ts',
+    verificationTests,
+  );
+
+  const hasRegressionSuite = repo.regressionTestFile.content.trim().length > 0;
+  const resolvedRegressionSuite: SuiteRunResult = hasRegressionSuite
+    ? runTestSuiteInSandbox(
+        'Existing Regression Suite on Resolved Code',
+        resolvedFiles,
+        repo.regressionTestFile.path,
+        repo.regressionTestFile.content,
+      )
+    : {
+        suiteName: 'Existing Regression Suite (None Supplied)',
+        passed: true,
+        total: 0,
+        passedCount: 0,
+        failedCount: 0,
+        durationMs: 0,
+        cases: [],
+      };
+
+  const originalFailsProblemTest = !originalProblemSuite.passed;
+  const resolvedPassesProblemTest = resolvedProblemSuite.passed;
+  const resolvedPassesRegression = hasRegressionSuite ? resolvedRegressionSuite.passed : true;
+
+  return {
+    overallPassed:
+      originalFailsProblemTest && resolvedPassesProblemTest && resolvedPassesRegression,
+    originalFailsProblemTest,
+    resolvedPassesProblemTest,
+    resolvedPassesRegression,
+    hasRegressionSuite,
+    originalProblemSuite,
+    resolvedProblemSuite,
+    resolvedRegressionSuite,
+    durationMs: Math.round((performance.now() - start) * 10) / 10,
   };
 }

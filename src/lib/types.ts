@@ -18,6 +18,7 @@ export interface RepositorySnapshot {
   slug: string;
   versionTag: string;
   commitSha: string;
+  fullCommitSha?: string;
   stack: string;
   summary: string;
   entryFile: string;
@@ -26,6 +27,8 @@ export interface RepositorySnapshot {
   sourceType?: 'builtin' | 'github';
   githubUrl?: string;
   branch?: string;
+  localPath?: string;
+  testRunner?: 'sandbox' | 'vitest' | 'pytest' | 'ctest';
   availableTestFiles?: RepoFile[];
   externalDependencies?: string[];
 }
@@ -117,6 +120,26 @@ export interface ValidationReport {
   referenceFeatureSuite: SuiteRunResult;
   referenceRegressionSuite: SuiteRunResult;
   mutantResults: MutantValidationResult[];
+  harborMatrix?: {
+    executionMode: 'vitest-native' | 'sandbox-vm';
+    nopReward: number;
+    oracleReward: number;
+    nopPassed: boolean;
+    oraclePassed: boolean;
+  };
+}
+
+export interface HarborPackageFiles {
+  taskDir: string;
+  instructionMd: string;
+  solveSh: string;
+  testSh: string;
+  failToPassJson: string;
+  passToPassJson: string;
+  featureTestPath: string;
+  featureTestCode: string;
+  dockerfile: string;
+  taskToml: string;
 }
 
 export interface CandidateEvaluationReport {

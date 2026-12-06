@@ -12,19 +12,30 @@ import {
 } from './src/lib/sandboxRunner.ts';
 import { VARIATION_AXES } from './src/lib/variationAnalyzer.ts';
 import { isGeminiConfigured } from './src/server/geminiClient.ts';
-import { generateAndValidateTaskPackage } from './src/server/geminiGenerator.ts';
+import {
+  generateAndValidateTaskPackage,
+  generateFiveTaskHarborSuite,
+} from './src/server/geminiGenerator.ts';
 import {
   importGithubRepository,
   synthesizeBaselineTestsForRepo,
 } from './src/server/githubImporter.ts';
+import { writeHarborPackageToDisk } from './src/server/harborExporter.ts';
 import { resolveRepositoryProblem } from './src/server/problemResolver.ts';
 import {
+  ensureDefaultStarterRepo,
   findRepositoryById,
   listAllRepositories,
   removeImportedRepository,
+  setupOfficialStarterRepo,
   updateImportedRepository,
   upsertImportedRepository,
 } from './src/server/repoStore.ts';
+import {
+  evaluateCandidateWithVitest,
+  runVitestBaseline,
+  validateTaskPackageWithVitest,
+} from './src/server/vitestRunner.ts';
 import type { TaskDifficulty, TaskPackage, VariationAxis } from './src/lib/types.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -49,11 +60,14 @@ function getValidatedSamplePackages(): TaskPackage[] {
 }
 
 async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: '2mb' }));
+  await ensureDefaultStarterRepo().catch(() => {});
 
-  app.get('/api/bootstrap', (_req, res) => {
+  const app = express();
+  app.use(express.json({ limit: '8mb' }));
+
+  app.get('/api/bootstrap', async (_req, res) => {
     try {
+      await ensureDefaultStarterRepo().catch(() => {});
       const packages = getValidatedSamplePackages();
       res.json({
         repositories: listAllRepositories(),
@@ -63,6 +77,22 @@ async function startServer() {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to initialize task factory state',
+      });
+    }
+  });
+
+  app.post('/api/repos/setup-starter', async (req, res) => {
+    try {
+      const { starter } = req.body as { starter?: 'zod' | 'click' | 'jsoncpp' };
+      if (starter !== 'zod' && starter !== 'click' && starter !== 'jsoncpp') {
+        res.status(400).json({ error: 'starter must be one of: zod, click, jsoncpp' });
+        return;
+      }
+      const repository = await setupOfficialStarterRepo(starter);
+      res.json({ repository });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to set up starter repository',
       });
     }
   });
@@ -183,7 +213,7 @@ async function startServer() {
     res.json({ removed: true });
   });
 
-  app.post('/api/repos/baseline', (req, res) => {
+  app.post('/api/repos/baseline', async (req, res) => {
     try {
       const { repoId, overrideSource } = req.body as {
         repoId?: string;
@@ -198,10 +228,11 @@ async function startServer() {
         res.status(404).json({ error: `Repository "${repoId}" not found` });
         return;
       }
-      const result = runRepoBaselineTests(
-        repo,
-        typeof overrideSource === 'string' ? overrideSource : undefined,
-      );
+      const override = typeof overrideSource === 'string' ? overrideSource : undefined;
+      const result =
+        repo.testRunner === 'vitest' && repo.localPath
+          ? await runVitestBaseline(repo, override)
+          : runRepoBaselineTests(repo, override);
       res.json({ result });
     } catch (err) {
       res.status(500).json({
@@ -302,7 +333,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/pipeline/validate', (req, res) => {
+  app.post('/api/pipeline/validate', async (req, res) => {
     try {
       const { taskPackage } = req.body as { taskPackage?: TaskPackage };
       if (!taskPackage || typeof taskPackage !== 'object' || !taskPackage.repoId) {
@@ -314,7 +345,10 @@ async function startServer() {
         res.status(404).json({ error: `Repository "${taskPackage.repoId}" not found` });
         return;
       }
-      const report = validateTaskPackage(taskPackage, repo);
+      const report =
+        repo.testRunner === 'vitest' && repo.localPath
+          ? await validateTaskPackageWithVitest(taskPackage, repo)
+          : validateTaskPackage(taskPackage, repo);
       res.json({ report });
     } catch (err) {
       res.status(500).json({
@@ -323,7 +357,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/pipeline/evaluate-candidate', (req, res) => {
+  app.post('/api/pipeline/evaluate-candidate', async (req, res) => {
     try {
       const { taskPackage, candidateCode } = req.body as {
         taskPackage?: TaskPackage;
@@ -338,12 +372,65 @@ async function startServer() {
         res.status(404).json({ error: `Repository "${taskPackage.repoId}" not found` });
         return;
       }
-      const report = evaluateCandidateCode(taskPackage, repo, candidateCode);
+      const report =
+        repo.testRunner === 'vitest' && repo.localPath
+          ? await evaluateCandidateWithVitest(taskPackage, repo, candidateCode)
+          : evaluateCandidateCode(taskPackage, repo, candidateCode);
       res.json({ report });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Candidate evaluation failed',
       });
+    }
+  });
+
+  app.post('/api/harbor/export', async (req, res) => {
+    try {
+      const { taskPackage } = req.body as { taskPackage?: TaskPackage };
+      if (!taskPackage || typeof taskPackage !== 'object' || !taskPackage.repoId) {
+        res.status(400).json({ error: 'Valid taskPackage payload with repoId is required' });
+        return;
+      }
+      const repo = findRepositoryById(taskPackage.repoId);
+      if (!repo) {
+        res.status(404).json({ error: `Repository "${taskPackage.repoId}" not found` });
+        return;
+      }
+      const exported = await writeHarborPackageToDisk(taskPackage, repo);
+      res.json(exported);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Harbor v0.25.x export failed',
+      });
+    }
+  });
+
+  app.post('/api/harbor/generate-suite', async (req, res) => {
+    try {
+      const { repoId, existingTitles, startIndex } = req.body as {
+        repoId?: string;
+        existingTitles?: string[];
+        startIndex?: number;
+      };
+      if (!repoId || typeof repoId !== 'string') {
+        res.status(400).json({ error: 'repoId is required' });
+        return;
+      }
+      const repo = findRepositoryById(repoId);
+      if (!repo) {
+        res.status(404).json({ error: `Repository "${repoId}" not found` });
+        return;
+      }
+      const suite = await generateFiveTaskHarborSuite(
+        repo,
+        Array.isArray(existingTitles) ? existingTitles : [],
+        typeof startIndex === 'number' && startIndex > 0 ? startIndex : 101,
+      );
+      res.json(suite);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '5-task Harbor suite generation failed';
+      const customStatus = (err as { statusCode?: number }).statusCode;
+      res.status(typeof customStatus === 'number' ? customStatus : 500).json({ error: message });
     }
   });
 

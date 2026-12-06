@@ -717,6 +717,25 @@ export function validateTaskPackage(
 
   const gatesPassed = gates.filter((g) => g.passed).length;
 
+  const nopReward =
+    !baselineRegressionSuite.passed
+      ? 0.0
+      : failToPassSuite.total > 0 && failToPassSuite.passed
+        ? 1.0
+        : failToPassSuite.total > 0
+          ? Math.round((failToPassSuite.passedCount / failToPassSuite.total) * 100) / 100
+          : 0.0;
+
+  const oracleReward =
+    !referenceRegressionSuite.passed
+      ? 0.0
+      : referenceFeatureSuite.passed
+        ? 1.0
+        : referenceFeatureSuite.total > 0
+          ? Math.round((referenceFeatureSuite.passedCount / referenceFeatureSuite.total) * 100) /
+            100
+          : 0.0;
+
   return {
     packageId: pkg.id,
     validatedAt: new Date().toISOString(),
@@ -730,6 +749,13 @@ export function validateTaskPackage(
     referenceFeatureSuite,
     referenceRegressionSuite,
     mutantResults,
+    harborMatrix: {
+      executionMode: 'sandbox-vm',
+      nopReward,
+      oracleReward,
+      nopPassed: baselineRegressionSuite.passed && nopReward === 0,
+      oraclePassed: referenceRegressionSuite.passed && oracleReward === 1,
+    },
   };
 }
 

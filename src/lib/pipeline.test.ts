@@ -11,6 +11,7 @@ import {
 } from './sandboxRunner';
 import { analyzeVariation, computeLineDiff } from './variationAnalyzer';
 import { parseGithubRepoInput } from '../server/githubImporter';
+import { buildHarborPackageFiles } from '../server/harborExporter';
 
 test('all 3 sample repositories pass their baseline regression test suites', () => {
   for (const repo of SAMPLE_REPOSITORIES) {
@@ -168,4 +169,24 @@ test('parseGithubRepoInput parses URLs, branch paths, and owner/repo slugs', () 
   const c = parseGithubRepoInput('GSWAYAM9/bench-forge');
   assert.equal(c.owner, 'GSWAYAM9');
   assert.equal(c.repo, 'bench-forge');
+});
+
+test('buildHarborPackageFiles generates Harbor v0.25.x directory files with base_commit', async () => {
+  const pkg = SAMPLE_TASK_PACKAGES[0];
+  const repo = {
+    ...SAMPLE_REPOSITORIES[0],
+    slug: 'colinhacks/zod',
+    fullCommitSha: 'ca3c8629c0c2715571f70b44c2433cad3db7fe4e',
+    testRunner: 'vitest' as const,
+  };
+  const files = await buildHarborPackageFiles(pkg, repo);
+  assert.ok(files.taskToml.includes('base_commit = "ca3c8629c0c2715571f70b44c2433cad3db7fe4e"'));
+  assert.ok(files.instructionMd.includes(pkg.title));
+  assert.ok(files.solveSh.includes('git apply'));
+  assert.ok(files.testSh.includes('/logs/verifier/reward.txt'));
+  assert.ok(files.dockerfile.includes('ca3c8629c0c2715571f70b44c2433cad3db7fe4e'));
+  const f2p = JSON.parse(files.failToPassJson) as { tests: string[] };
+  const p2p = JSON.parse(files.passToPassJson) as { tests: string[] };
+  assert.ok(Array.isArray(f2p.tests) && f2p.tests.length > 0);
+  assert.ok(Array.isArray(p2p.tests) && p2p.tests.length > 0);
 });

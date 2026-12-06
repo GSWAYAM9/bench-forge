@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-06T16:34:17.744Z",
+  "generatedAt": "2026-12-06T17:10:59.386Z",
   "methodology": "Jaccard distance over behavioral tags, axis labels, and selected behavior keywords.",
   "metrics": {
     "totalPackages": 4,

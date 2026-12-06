@@ -4,7 +4,9 @@ import {
   ArrowRight,
   CheckCircle2,
   Download,
+  FolderOutput,
   GitBranch,
+  Layers,
   Loader2,
   Play,
   XCircle,
@@ -100,8 +102,13 @@ export function PipelineGenerator({
   const [customDirective, setCustomDirective] = useState('');
 
   const [isRunning, setIsRunning] = useState(false);
+  const [isBatchRunning, setIsBatchRunning] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [result, setResult] = useState<GeneratedResult | null>(null);
+  const [suiteResult, setSuiteResult] = useState<{
+    results: GeneratedResult[];
+    harborDirs: string[];
+  } | null>(null);
 
   const selectedRepo = repositories.find((r) => r.id === selectedRepoId) ?? repositories[0];
   const repoDirectives = REPO_DIRECTIVES[selectedRepo?.id ?? ''] ?? GENERIC_GITHUB_DIRECTIVES;
@@ -113,6 +120,7 @@ export function PipelineGenerator({
     setIsRunning(true);
     setErrorMessage(null);
     setResult(null);
+    setSuiteResult(null);
 
     const nextNum = existingPackages.length + 1;
     const nextId = `PKG-${String(nextNum).padStart(3, '0')}`;
@@ -140,6 +148,45 @@ export function PipelineGenerator({
       setErrorMessage(err instanceof Error ? err.message : 'Pipeline execution failed');
     } finally {
       setIsRunning(false);
+    }
+  };
+
+  const handleGenerateFiveSuite = async () => {
+    if (!selectedRepo) return;
+    setIsBatchRunning(true);
+    setErrorMessage(null);
+    setResult(null);
+    setSuiteResult(null);
+
+    try {
+      const resp = await fetch('/api/harbor/generate-suite', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          repoId: selectedRepo.id,
+          existingTitles: existingPackages.map((p) => p.title),
+          startIndex: existingPackages.length + 1,
+        }),
+      });
+      const data = (await resp.json()) as {
+        results?: GeneratedResult[];
+        harborDirs?: string[];
+        error?: string;
+      };
+      if (!resp.ok || !data.results) {
+        throw new Error(data.error ?? '5-Task Harbor suite generation failed');
+      }
+      setSuiteResult({
+        results: data.results,
+        harborDirs: data.harborDirs ?? [],
+      });
+      for (const item of data.results) {
+        onPackageCreated(item.taskPackage);
+      }
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : '5-Task suite generation failed');
+    } finally {
+      setIsBatchRunning(false);
     }
   };
 
@@ -279,22 +326,39 @@ export function PipelineGenerator({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-slate-200 flex items-center justify-between gap-4">
+          <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-slate-500">
               Automatically avoids {existingPackages.length} existing package titles.
             </p>
-            <button
-              type="submit"
-              disabled={isRunning}
-              className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
-            >
-              {isRunning ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Play className="h-4 w-4" aria-hidden="true" />
-              )}
-              <span>{isRunning ? 'Generating & Validating...' : 'Generate & Validate Package'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleGenerateFiveSuite}
+                disabled={isRunning || isBatchRunning}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isBatchRunning ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Layers className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+                )}
+                <span>
+                  {isBatchRunning ? 'Generating 5 Tasks...' : 'Generate 5-Task Harbor Suite'}
+                </span>
+              </button>
+              <button
+                type="submit"
+                disabled={isRunning || isBatchRunning}
+                className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+              >
+                {isRunning ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{isRunning ? 'Generating & Validating...' : 'Generate & Validate Package'}</span>
+              </button>
+            </div>
           </div>
         </form>
 
@@ -347,14 +411,16 @@ export function PipelineGenerator({
             </ol>
           </div>
 
-          {isRunning && (
+          {(isRunning || isBatchRunning) && (
             <div
               role="status"
               className="bg-white border border-slate-200 rounded-lg p-5 flex items-center gap-3 text-sm text-slate-700"
             >
               <Loader2 className="h-4 w-4 animate-spin text-blue-700 shrink-0" aria-hidden="true" />
               <span>
-                Synthesizing task package and running 5-gate sandbox verification...
+                {isBatchRunning
+                  ? 'Synthesizing 5 distinct Harbor v0.25.x tasks across all behavioral axes and running verification...'
+                  : 'Synthesizing task package and running 5-gate sandbox verification...'}
               </span>
             </div>
           )}
@@ -432,6 +498,55 @@ export function PipelineGenerator({
                   <span>Export JSON</span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {suiteResult && (
+            <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                  <FolderOutput className="h-4 w-4 text-blue-700" aria-hidden="true" />
+                  <span>5-Task Harbor v0.25.x Suite Exported</span>
+                </div>
+                <span className="text-xs font-mono text-emerald-700">
+                  {suiteResult.results.filter((r) => r.validation.overallPassed).length}/
+                  {suiteResult.results.length} Passed
+                </span>
+              </div>
+              <ul className="divide-y divide-slate-200 text-xs">
+                {suiteResult.results.map((item, idx) => (
+                  <li key={item.taskPackage.id} className="py-2.5 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onInspectPackage(item.taskPackage.id)}
+                        className="font-medium text-blue-700 hover:underline text-left"
+                      >
+                        {item.taskPackage.id} · {item.taskPackage.title}
+                      </button>
+                      <span className="font-mono text-slate-600 shrink-0">
+                        {item.validation.gatesPassed}/{item.validation.totalGates}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 font-mono">
+                      <span>{item.taskPackage.variationAxis}</span>
+                      {item.validation.harborMatrix && (
+                        <>
+                          <span>·</span>
+                          <span>nop={item.validation.harborMatrix.nopReward.toFixed(1)}</span>
+                          <span>·</span>
+                          <span>oracle={item.validation.harborMatrix.oracleReward.toFixed(1)}</span>
+                        </>
+                      )}
+                    </div>
+                    {suiteResult.harborDirs[idx] && (
+                      <div className="text-[11px] font-mono text-slate-400 truncate">
+                        {suiteResult.harborDirs[idx]}
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </div>

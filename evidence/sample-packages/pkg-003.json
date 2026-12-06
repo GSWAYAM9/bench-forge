@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "exportedAt": "2026-12-06T16:34:17.687Z",
+  "exportedAt": "2026-12-06T17:10:59.350Z",
   "taskPackage": {
     "id": "PKG-003",
     "title": "Dead-Letter Quarantine with Exponential Backoff & Idempotency",
@@ -63,11 +63,11 @@
     ],
     "lastValidation": {
       "packageId": "PKG-003",
-      "validatedAt": "2026-12-06T16:34:17.687Z",
+      "validatedAt": "2026-12-06T17:10:59.350Z",
       "overallPassed": true,
       "gatesPassed": 5,
       "totalGates": 5,
-      "totalDurationMs": 49.2,
+      "totalDurationMs": 43.2,
       "gates": [
         {
           "id": "baseline_regression",
@@ -75,7 +75,7 @@
           "expected": "Existing regression suite passes on base snapshot",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 8.2
+          "durationMs": 7.7
         },
         {
           "id": "fail_to_pass",
@@ -83,7 +83,7 @@
           "expected": "New feature tests fail against unmodified base snapshot",
           "passed": true,
           "detail": "Confirmed missing feature (2/3 failed on base)",
-          "durationMs": 8.7
+          "durationMs": 7.5
         },
         {
           "id": "reference_feature",
@@ -91,7 +91,7 @@
           "expected": "Reference implementation passes all feature tests",
           "passed": true,
           "detail": "3/3 feature tests passed",
-          "durationMs": 9.2
+          "durationMs": 8.4
         },
         {
           "id": "reference_regression",
@@ -99,7 +99,7 @@
           "expected": "Reference implementation preserves all existing behaviors",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 5.7
+          "durationMs": 5.5
         },
         {
           "id": "mutation_killing",
@@ -107,7 +107,7 @@
           "expected": "Feature tests catch every injected behavioral mutant",
           "passed": true,
           "detail": "2/2 behavioral mutants killed",
-          "durationMs": 17.2
+          "durationMs": 13.9
         }
       ],
       "baselineRegressionSuite": {
@@ -116,17 +116,17 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 8.2,
+        "durationMs": 7.7,
         "cases": [
           {
             "name": "claims highest priority jobs first with FIFO tie breaking",
             "passed": true,
-            "durationMs": 0.5
+            "durationMs": 0.4
           },
           {
             "name": "enforces maxConcurrent running limit until jobs complete",
             "passed": true,
-            "durationMs": 0.3
+            "durationMs": 0.4
           },
           {
             "name": "tracks failure state and rejects duplicate IDs",
@@ -141,23 +141,23 @@
         "total": 3,
         "passedCount": 1,
         "failedCount": 2,
-        "durationMs": 8.7,
+        "durationMs": 7.5,
         "cases": [
           {
             "name": "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
             "passed": false,
-            "durationMs": 2.3,
+            "durationMs": 2,
             "error": "Expected 1, received undefined"
           },
           {
             "name": "skips backed-off high-priority job so lower-priority ready job can execute",
             "passed": true,
-            "durationMs": 0.4
+            "durationMs": 0.3
           },
           {
             "name": "deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter",
             "passed": false,
-            "durationMs": 1,
+            "durationMs": 0.9,
             "error": "Expected \"ord-1\", received \"ord-2\""
           }
         ]
@@ -168,22 +168,22 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 9.2,
+        "durationMs": 8.4,
         "cases": [
           {
             "name": "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
             "passed": true,
-            "durationMs": 0.8
+            "durationMs": 0.5
           },
           {
             "name": "skips backed-off high-priority job so lower-priority ready job can execute",
             "passed": true,
-            "durationMs": 0.4
+            "durationMs": 0.3
           },
           {
             "name": "deduplicates active jobs sharing an idempotencyKey and allows requeue from dead_letter",
             "passed": true,
-            "durationMs": 0.5
+            "durationMs": 0.4
           }
         ]
       },
@@ -193,7 +193,7 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 5.7,
+        "durationMs": 5.5,
         "cases": [
           {
             "name": "claims highest priority jobs first with FIFO tie breaking",
@@ -222,7 +222,7 @@
           "failedTests": [
             "applies exponential backoff delays and quarantines into dead_letter after maxAttempts"
           ],
-          "durationMs": 9
+          "durationMs": 6
         },
         {
           "mutantId": "MUT-003-B",
@@ -234,9 +234,16 @@
             "applies exponential backoff delays and quarantines into dead_letter after maxAttempts",
             "skips backed-off high-priority job so lower-priority ready job can execute"
           ],
-          "durationMs": 8.2
+          "durationMs": 7.9
         }
-      ]
+      ],
+      "harborMatrix": {
+        "executionMode": "sandbox-vm",
+        "nopReward": 0.33,
+        "oracleReward": 1,
+        "nopPassed": false,
+        "oraclePassed": true
+      }
     }
   },
   "repositorySnapshot": {

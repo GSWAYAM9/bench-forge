@@ -43,6 +43,7 @@ export function RepositoriesView({
   const [runningRepoId, setRunningRepoId] = useState<string | null>(null);
   const [isUpdatingRepo, setIsUpdatingRepo] = useState(false);
   const [isSynthesizingBaseline, setIsSynthesizingBaseline] = useState(false);
+  const [loadingStarter, setLoadingStarter] = useState<'zod' | 'click' | 'jsoncpp' | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -142,6 +143,28 @@ export function RepositoriesView({
     }
   };
 
+  const handleSetupStarter = async (starter: 'zod' | 'click' | 'jsoncpp') => {
+    setLoadingStarter(starter);
+    setRunError(null);
+    try {
+      const resp = await fetch('/api/repos/setup-starter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ starter }),
+      });
+      const data = (await resp.json()) as { repository?: RepositorySnapshot; error?: string };
+      if (!resp.ok || !data.repository) {
+        throw new Error(data.error ?? `Failed to load starter ${starter}`);
+      }
+      onRepoUpdated(data.repository);
+      onSelectRepo(data.repository.id);
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : 'Failed to set up starter repo');
+    } finally {
+      setLoadingStarter(null);
+    }
+  };
+
   const handleRemoveRepo = async () => {
     if (activeRepo.sourceType !== 'github') return;
     setRunError(null);
@@ -179,6 +202,54 @@ export function RepositoriesView({
           <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Import GitHub Repo</span>
         </button>
+      </div>
+
+      {/* Compulsory Track 1 Starter Repositories */}
+      <div className="bg-white border border-slate-200 rounded-lg p-4 space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
+            Track 1 Compulsory Starter Repositories
+          </h2>
+          <span className="text-[11px] text-slate-500">
+            Harbor v0.25.x base_commit + Dockerfile targets
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+          {(
+            [
+              { id: 'zod', slug: 'colinhacks/zod', desc: 'TypeScript · pnpm + vitest (local runner ready)' },
+              { id: 'click', slug: 'pallets/click', desc: 'Python · pytest (Docker Harbor target)' },
+              { id: 'jsoncpp', slug: 'open-source-parsers/jsoncpp', desc: 'C++ · CMake + ctest (Docker Harbor target)' },
+            ] as const
+          ).map((starter) => {
+            const loaded = repositories.find((r) => r.slug === starter.slug);
+            return (
+              <div
+                key={starter.id}
+                className="p-3 bg-slate-50 border border-slate-200 rounded-md flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-mono font-semibold text-slate-900 truncate">
+                    {starter.slug}
+                  </div>
+                  <div className="text-[11px] text-slate-500 truncate">{starter.desc}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => (loaded ? onSelectRepo(loaded.id) : void handleSetupStarter(starter.id))}
+                  disabled={loadingStarter === starter.id}
+                  className="px-2.5 py-1.5 text-[11px] font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-60 shrink-0"
+                >
+                  {loadingStarter === starter.id
+                    ? 'Loading...'
+                    : loaded
+                      ? 'Select'
+                      : 'Load'}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </div>
 
       {/* Repository selector tabs */}
@@ -233,7 +304,17 @@ export function RepositoriesView({
                 {activeRepo.slug}@{activeRepo.versionTag}
               </span>
               <span aria-hidden="true">·</span>
-              <span className="font-mono text-slate-700">Commit {activeRepo.commitSha}</span>
+              <span className="font-mono text-slate-700" title={activeRepo.fullCommitSha || activeRepo.commitSha}>
+                base_commit {activeRepo.fullCommitSha || activeRepo.commitSha}
+              </span>
+              {activeRepo.testRunner && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono text-blue-800 bg-blue-50 px-1.5 py-0.5 rounded">
+                    runner: {activeRepo.testRunner}
+                  </span>
+                </>
+              )}
               <span aria-hidden="true">·</span>
               <span>{activeRepo.stack}</span>
               <span aria-hidden="true">·</span>

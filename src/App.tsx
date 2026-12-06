@@ -80,7 +80,11 @@ export default function App() {
   };
 
   const handleRepoUpdated = (updated: RepositorySnapshot) => {
-    setRepositories((prev) => prev.map((r) => (r.id === updated.id ? updated : r)));
+    setRepositories((prev) =>
+      prev.some((r) => r.id === updated.id)
+        ? prev.map((r) => (r.id === updated.id ? updated : r))
+        : [updated, ...prev],
+    );
   };
 
   const handleRepoRemoved = (repoId: string) => {
@@ -145,8 +149,8 @@ export default function App() {
         activeSection={section}
         onSelectSection={(next) => {
           setSection(next);
-          if (next !== 'packages') setSelectedPackageId(null);
-          else setSelectedPackageId(null);
+          setSelectedPackageId(null);
+          window.scrollTo({ top: 0 });
         }}
         repositories={repositories}
         packageCount={packages.length}
@@ -155,6 +159,7 @@ export default function App() {
           setSelectedRepoId(repoId);
           setSelectedPackageId(null);
           setSection('repositories');
+          window.scrollTo({ top: 0 });
         }}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}

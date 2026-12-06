@@ -1,0 +1,18 @@
+{
+    "job_name": "2026-12-06__22-54-24",
+    "jobs_dir": "harbor-out\\nop",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "agents": [
+        {
+            "name": "nop"
+        }
+    ],
+    "tasks": [
+        {
+            "path": "evidence\\harbor-tasks\\pkg-101-add-bounded-finitenumber-coercion-helper-to-z-co"
+        }
+    ]
+}

@@ -1,0 +1,27 @@
+version = "1.0"
+
+[metadata]
+id = "PKG-101"
+title = "Add bounded finiteNumber coercion helper to z.coerce"
+author_name = "BenchForge Coding Task Factory"
+difficulty = "standard"
+category = "feature-development"
+variation_axis = "Eligibility & Thresholds"
+repository = "colinhacks/zod"
+base_version = "v4.3.6"
+base_commit = "ca3c8629c0c2715571f70b44c2433cad3db7fe4e"
+target_file = "packages/zod/src/v4/classic/coerce.ts"
+license = "MIT"
+tags = ["eligibility", "thresholds", "coercion", "numeric-bounds"]
+
+[verifier]
+timeout_sec = 300.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+workdir = "/app"
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192

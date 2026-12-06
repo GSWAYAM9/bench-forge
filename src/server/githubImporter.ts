@@ -1,5 +1,6 @@
 import { Type } from '@google/genai';
 import { execFile } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,11 @@ const execFileAsync = promisify(execFile);
 
 const IGNORED_DIRS = new Set([
   '.git',
+  '.github',
+  '.vscode',
+  '.husky',
+  '.configs',
+  '.devcontainer',
   'node_modules',
   'dist',
   'build',
@@ -24,9 +30,30 @@ const IGNORED_DIRS = new Set([
   'venv',
   'out',
   'vendor',
+  'bench',
+  'website',
+  'wiki',
+  'rfcs',
+  'logo',
+  'docs',
+  'examples',
 ]);
 
-const ALLOWED_EXTS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.mts', '.json']);
+const ALLOWED_EXTS = new Set([
+  '.ts',
+  '.tsx',
+  '.js',
+  '.jsx',
+  '.mjs',
+  '.mts',
+  '.json',
+  '.py',
+  '.cpp',
+  '.cc',
+  '.c',
+  '.h',
+  '.hpp',
+]);
 const SANDBOX_TEST_SHIMS = new Set([
   'node:test',
   'node:assert',
@@ -34,9 +61,9 @@ const SANDBOX_TEST_SHIMS = new Set([
   'vitest',
   '@jest/globals',
 ]);
-const MAX_FILE_BYTES = 100 * 1024;
-const MAX_TOTAL_BYTES = 650 * 1024;
-const MAX_FILES = 120;
+const MAX_FILE_BYTES = 120 * 1024;
+const MAX_TOTAL_BYTES = 3 * 1024 * 1024;
+const MAX_FILES = 450;
 
 export interface ParsedGithubTarget {
   owner: string;
@@ -103,7 +130,10 @@ function isTestFilePath(filePath: string): boolean {
   const lower = filePath.toLowerCase();
   return (
     /\.(test|spec)\.(ts|tsx|js|jsx|mjs|mts)$/i.test(lower) ||
+    /(^|\/)test_[^/]+\.py$/i.test(lower) ||
+    /(^|\/)[^/]+_test\.(py|cpp|cc)$/i.test(lower) ||
     lower.includes('/__tests__/') ||
+    lower.includes('/tests/') ||
     lower.startsWith('__tests__/') ||
     lower.startsWith('test/') ||
     lower.startsWith('tests/')
@@ -113,7 +143,7 @@ function isTestFilePath(filePath: string): boolean {
 function isCodeFilePath(filePath: string): boolean {
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.d.ts') || lower.endsWith('.min.js')) return false;
-  return /\.(ts|tsx|js|jsx|mjs|mts)$/i.test(lower);
+  return /\.(ts|tsx|js|jsx|mjs|mts|py|cpp|cc|c|h|hpp)$/i.test(lower);
 }
 
 function extractExternalImports(content: string): string[] {
@@ -156,9 +186,10 @@ async function collectRepoFiles(rootDir: string): Promise<RepoFile[]> {
       }
 
       const ext = path.extname(entry.name).toLowerCase();
-      if (!ALLOWED_EXTS.has(ext)) continue;
+      const isCMake = entry.name === 'CMakeLists.txt';
+      if (!ALLOWED_EXTS.has(ext) && !isCMake) continue;
       if (entry.name.endsWith('.d.ts') || entry.name.endsWith('.min.js')) continue;
-      if (ext === '.json' && !['package.json', 'tsconfig.json'].includes(entry.name) && relPath.includes('lock')) {
+      if (ext === '.json' && !['package.json', 'tsconfig.json'].includes(entry.name)) {
         continue;
       }
 
@@ -196,15 +227,26 @@ function pickEntryFile(sourceFiles: RepoFile[], testFiles: RepoFile[], requested
     const baseStem = path.posix.basename(lower).replace(/\.(ts|tsx|js|jsx|mjs|mts)$/i, '');
     const extDeps = extractExternalImports(file.content);
 
-    if (lower.startsWith('src/') || lower.startsWith('lib/')) score += 30;
+    if (lower.includes('packages/zod/src/v4/classic/')) score += 45;
+    else if (lower.includes('packages/zod/src/')) score += 35;
+    else if (lower.startsWith('src/') || lower.startsWith('lib/')) score += 30;
     if (/\.(ts|mts)$/i.test(lower)) score += 15;
     if (/\.tsx$/i.test(lower) && /react/i.test(file.content)) score -= 10;
-    if (/config\.(ts|js|mjs)$/i.test(lower) || lower.endsWith('main.tsx')) score -= 25;
+    if (
+      /config\.(ts|js|mjs)$/i.test(lower) ||
+      lower.endsWith('main.tsx') ||
+      lower.includes('scripts/') ||
+      lower.endsWith('play.ts') ||
+      lower.endsWith('compile.ts')
+    ) {
+      score -= 35;
+    }
+    if (lower.includes('from-json-schema.ts') || lower.includes('coerce.ts')) score += 20;
     if (extDeps.length === 0) score += 25;
     else score -= extDeps.length * 6;
     if (/export\s+(class|function|const|interface|type)\b/.test(file.content)) score += 15;
     if (testStems.has(baseStem)) score += 20;
-    if (file.content.length > 200 && file.content.length < 18000) score += 10;
+    if (file.content.length > 200 && file.content.length < 28000) score += 10;
 
     return { path: file.path, score };
   });
@@ -323,6 +365,171 @@ RULES:
   return { path: testPath, content: buildFallbackSmokeTest(repoMeta.entryFile) };
 }
 
+function detectTestRunner(
+  rootDir: string,
+  allFiles: RepoFile[],
+): 'sandbox' | 'vitest' | 'pytest' | 'ctest' {
+  const hasVitestConfig =
+    existsSync(path.join(rootDir, 'vitest.config.ts')) ||
+    existsSync(path.join(rootDir, 'vitest.config.mts')) ||
+    existsSync(path.join(rootDir, 'vitest.config.js'));
+  const pkgFile = allFiles.find((f) => f.path === 'package.json');
+  const hasVitestDep = Boolean(pkgFile && /"vitest"\s*:/.test(pkgFile.content));
+  if (hasVitestConfig || hasVitestDep) return 'vitest';
+
+  const hasPy = allFiles.some((f) => f.path.endsWith('.py'));
+  if (hasPy) return 'pytest';
+
+  const hasCMake = allFiles.some(
+    (f) => f.path === 'CMakeLists.txt' || /\.(cpp|cc|hpp)$/i.test(f.path),
+  );
+  if (hasCMake) return 'ctest';
+
+  return 'sandbox';
+}
+
+function findMatchingTestFile(testFiles: RepoFile[], entryFile: string): RepoFile | null {
+  if (testFiles.length === 0) return null;
+  const stem = path.posix
+    .basename(entryFile)
+    .replace(/\.(ts|tsx|js|jsx|mjs|mts|py|cpp|cc|c|h|hpp)$/i, '')
+    .toLowerCase();
+  const exact = testFiles.find((t) =>
+    path.posix.basename(t.path).toLowerCase().startsWith(`${stem}.test.`),
+  );
+  if (exact) return exact;
+  const partial = testFiles.find((t) =>
+    path.posix.basename(t.path).toLowerCase().includes(stem),
+  );
+  return partial ?? testFiles[0];
+}
+
+export async function indexRepositoryDirectory(
+  repoDir: string,
+  meta: {
+    owner: string;
+    repo: string;
+    branch?: string;
+    htmlUrl: string;
+    entryFile?: string;
+    generateBaselineIfMissing?: boolean;
+    persistLocalPath?: boolean;
+  },
+): Promise<RepositorySnapshot> {
+  const [fullShaRes, branchRes, tagRes] = await Promise.allSettled([
+    execFileAsync('git', ['-C', repoDir, 'rev-parse', 'HEAD']),
+    execFileAsync('git', ['-C', repoDir, 'rev-parse', '--abbrev-ref', 'HEAD']),
+    execFileAsync('git', ['-C', repoDir, 'describe', '--tags', '--abbrev=0']),
+  ]);
+
+  const fullCommitSha =
+    fullShaRes.status === 'fulfilled' ? fullShaRes.value.stdout.trim() : '0'.repeat(40);
+  const commitSha = fullCommitSha.slice(0, 7);
+  const branchName =
+    branchRes.status === 'fulfilled' ? branchRes.value.stdout.trim() : meta.branch || 'main';
+  const versionTag =
+    tagRes.status === 'fulfilled' && tagRes.value.stdout.trim()
+      ? tagRes.value.stdout.trim()
+      : branchName;
+
+  const allFiles = await collectRepoFiles(repoDir);
+  if (allFiles.length === 0) {
+    throw new Error(
+      `No supported source files were found in ${meta.owner}/${meta.repo}.`,
+    );
+  }
+
+  const testFiles = allFiles.filter((f) => isTestFilePath(f.path));
+  const sourceFiles = allFiles.filter((f) => !isTestFilePath(f.path));
+  if (sourceFiles.length === 0) {
+    throw new Error(`No non-test source files found in ${meta.owner}/${meta.repo}.`);
+  }
+
+  let summary = `Imported from GitHub (${meta.owner}/${meta.repo})`;
+  let displayName = meta.repo;
+  const pkgJsonFile = sourceFiles.find((f) => f.path === 'package.json');
+  if (pkgJsonFile) {
+    try {
+      const pkg = JSON.parse(pkgJsonFile.content) as {
+        name?: string;
+        description?: string;
+      };
+      if (pkg.description) summary = pkg.description;
+      if (pkg.name) displayName = pkg.name.replace(/^@[^/]+\//, '');
+    } catch {
+      // Ignore malformed package.json
+    }
+  }
+
+  const testRunner = detectTestRunner(repoDir, allFiles);
+  const hasTs = sourceFiles.some((f) => /\.tsx?$/i.test(f.path));
+  const hasPy = sourceFiles.some((f) => f.path.endsWith('.py'));
+  const hasCpp = sourceFiles.some((f) => /\.(cpp|cc|hpp)$/i.test(f.path));
+  const stack = hasPy
+    ? 'Python · pytest'
+    : hasCpp
+      ? 'C++ · CMake / ctest'
+      : hasTs
+        ? testRunner === 'vitest'
+          ? 'TypeScript · Vitest'
+          : 'TypeScript · GitHub Import'
+        : 'JavaScript · GitHub Import';
+
+  const entryFile = pickEntryFile(sourceFiles, testFiles, meta.entryFile);
+  const entryObj = sourceFiles.find((f) => f.path === entryFile);
+  const externalDependencies = entryObj ? extractExternalImports(entryObj.content) : [];
+
+  let regressionTestFile: RepoFile | null = null;
+  if (testRunner === 'vitest' && existsSync(path.join(repoDir, 'node_modules'))) {
+    regressionTestFile = findMatchingTestFile(testFiles, entryFile);
+  } else {
+    regressionTestFile = pickBestExistingTestFile(sourceFiles, testFiles, entryFile);
+  }
+
+  if (!regressionTestFile && meta.generateBaselineIfMissing !== false && testRunner === 'sandbox') {
+    regressionTestFile = await synthesizeBaselineTestsForRepo(
+      { name: displayName, slug: `${meta.owner}/${meta.repo}`, entryFile },
+      sourceFiles,
+    );
+  }
+  if (!regressionTestFile && testFiles.length > 0) {
+    regressionTestFile = findMatchingTestFile(testFiles, entryFile) ?? testFiles[0];
+  }
+  if (!regressionTestFile) {
+    regressionTestFile = {
+      path: 'tests/baseline.test.ts',
+      content: buildFallbackSmokeTest(entryFile),
+    };
+  }
+
+  const slug = `${meta.owner}/${meta.repo}`.toLowerCase();
+  const id = `gh-${meta.owner.toLowerCase()}-${meta.repo.toLowerCase()}`.replace(
+    /[^a-z0-9-]/g,
+    '-',
+  );
+
+  return {
+    id,
+    name: displayName,
+    slug,
+    versionTag,
+    commitSha,
+    fullCommitSha,
+    stack,
+    summary,
+    entryFile,
+    sourceFiles,
+    regressionTestFile,
+    sourceType: 'github',
+    githubUrl: meta.htmlUrl,
+    branch: branchName,
+    localPath: meta.persistLocalPath ? repoDir : undefined,
+    testRunner,
+    availableTestFiles: testFiles,
+    externalDependencies,
+  };
+}
+
 export async function importGithubRepository(options: {
   repoUrl: string;
   branch?: string;
@@ -341,7 +548,7 @@ export async function importGithubRepository(options: {
 
     try {
       await execFileAsync('git', cloneArgs, {
-        timeout: 30000,
+        timeout: 45000,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
       });
     } catch (err) {
@@ -351,99 +558,15 @@ export async function importGithubRepository(options: {
       );
     }
 
-    const [shaRes, branchRes, tagRes] = await Promise.allSettled([
-      execFileAsync('git', ['-C', tmpDir, 'rev-parse', '--short=7', 'HEAD']),
-      execFileAsync('git', ['-C', tmpDir, 'rev-parse', '--abbrev-ref', 'HEAD']),
-      execFileAsync('git', ['-C', tmpDir, 'describe', '--tags', '--abbrev=0']),
-    ]);
-
-    const commitSha = shaRes.status === 'fulfilled' ? shaRes.value.stdout.trim() : 'unknown';
-    const branchName =
-      branchRes.status === 'fulfilled' ? branchRes.value.stdout.trim() : target.branch || 'main';
-    const versionTag =
-      tagRes.status === 'fulfilled' && tagRes.value.stdout.trim()
-        ? tagRes.value.stdout.trim()
-        : branchName;
-
-    const allFiles = await collectRepoFiles(tmpDir);
-    if (allFiles.length === 0) {
-      throw new Error(
-        `No supported TypeScript or JavaScript files (.ts, .tsx, .js, .jsx, .mjs, .mts) were found in ${target.owner}/${target.repo}.`,
-      );
-    }
-
-    const testFiles = allFiles.filter((f) => isTestFilePath(f.path));
-    const sourceFiles = allFiles.filter((f) => !isTestFilePath(f.path));
-    if (sourceFiles.length === 0) {
-      throw new Error(`No non-test source files found in ${target.owner}/${target.repo}.`);
-    }
-
-    let summary = `Imported from GitHub (${target.owner}/${target.repo})`;
-    let displayName = target.repo;
-    let stack = 'TypeScript / JavaScript · GitHub Import';
-
-    const pkgJsonFile = sourceFiles.find((f) => f.path === 'package.json');
-    if (pkgJsonFile) {
-      try {
-        const pkg = JSON.parse(pkgJsonFile.content) as {
-          name?: string;
-          description?: string;
-          dependencies?: Record<string, string>;
-        };
-        if (pkg.description) summary = pkg.description;
-        if (pkg.name) displayName = pkg.name.replace(/^@[^/]+\//, '');
-      } catch {
-        // Ignore malformed package.json
-      }
-    }
-
-    const hasTs = sourceFiles.some((f) => /\.tsx?$/i.test(f.path));
-    stack = hasTs ? 'TypeScript · GitHub Import' : 'JavaScript · GitHub Import';
-
-    const entryFile = pickEntryFile(sourceFiles, testFiles, options.entryFile);
-    const entryObj = sourceFiles.find((f) => f.path === entryFile);
-    const externalDependencies = entryObj ? extractExternalImports(entryObj.content) : [];
-
-    let regressionTestFile = pickBestExistingTestFile(sourceFiles, testFiles, entryFile);
-    if (!regressionTestFile && options.generateBaselineIfMissing !== false) {
-      regressionTestFile = await synthesizeBaselineTestsForRepo(
-        { name: displayName, slug: `${target.owner}/${target.repo}`, entryFile },
-        sourceFiles,
-      );
-    }
-    if (!regressionTestFile && testFiles.length > 0) {
-      regressionTestFile = testFiles[0];
-    }
-    if (!regressionTestFile) {
-      regressionTestFile = {
-        path: 'tests/baseline.test.ts',
-        content: buildFallbackSmokeTest(entryFile),
-      };
-    }
-
-    const slug = `${target.owner}/${target.repo}`.toLowerCase();
-    const id = `gh-${target.owner.toLowerCase()}-${target.repo.toLowerCase()}`.replace(
-      /[^a-z0-9-]/g,
-      '-',
-    );
-
-    return {
-      id,
-      name: displayName,
-      slug,
-      versionTag,
-      commitSha,
-      stack,
-      summary,
-      entryFile,
-      sourceFiles,
-      regressionTestFile,
-      sourceType: 'github',
-      githubUrl: target.htmlUrl,
-      branch: branchName,
-      availableTestFiles: testFiles,
-      externalDependencies,
-    };
+    return await indexRepositoryDirectory(tmpDir, {
+      owner: target.owner,
+      repo: target.repo,
+      branch: target.branch,
+      htmlUrl: target.htmlUrl,
+      entryFile: options.entryFile,
+      generateBaselineIfMissing: options.generateBaselineIfMissing,
+      persistLocalPath: false,
+    });
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

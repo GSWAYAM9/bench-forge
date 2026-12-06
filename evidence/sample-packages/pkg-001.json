@@ -1,6 +1,6 @@
 {
   "schemaVersion": "1.0.0",
-  "exportedAt": "2026-12-06T16:34:17.577Z",
+  "exportedAt": "2026-12-06T17:10:59.143Z",
   "taskPackage": {
     "id": "PKG-001",
     "title": "Discount Codes with Eligibility Rules & Spend Thresholds",
@@ -70,11 +70,11 @@
     ],
     "lastValidation": {
       "packageId": "PKG-001",
-      "validatedAt": "2026-12-06T16:34:17.576Z",
+      "validatedAt": "2026-12-06T17:10:59.141Z",
       "overallPassed": true,
       "gatesPassed": 5,
       "totalGates": 5,
-      "totalDurationMs": 514.6,
+      "totalDurationMs": 153.5,
       "gates": [
         {
           "id": "baseline_regression",
@@ -82,7 +82,7 @@
           "expected": "Existing regression suite passes on base snapshot",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 455.4
+          "durationMs": 90.8
         },
         {
           "id": "fail_to_pass",
@@ -90,7 +90,7 @@
           "expected": "New feature tests fail against unmodified base snapshot",
           "passed": true,
           "detail": "Confirmed missing feature (4/4 failed on base)",
-          "durationMs": 14.6
+          "durationMs": 15.1
         },
         {
           "id": "reference_feature",
@@ -98,7 +98,7 @@
           "expected": "Reference implementation passes all feature tests",
           "passed": true,
           "detail": "4/4 feature tests passed",
-          "durationMs": 8
+          "durationMs": 9.1
         },
         {
           "id": "reference_regression",
@@ -106,7 +106,7 @@
           "expected": "Reference implementation preserves all existing behaviors",
           "passed": true,
           "detail": "3/3 regression tests passed",
-          "durationMs": 7.2
+          "durationMs": 7.8
         },
         {
           "id": "mutation_killing",
@@ -123,7 +123,7 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 455.4,
+        "durationMs": 90.8,
         "cases": [
           {
             "name": "calculates subtotal, tax, and total for multiple items",
@@ -133,7 +133,7 @@
           {
             "name": "merges quantities when adding duplicate SKU and removes on zero update",
             "passed": true,
-            "durationMs": 0.6
+            "durationMs": 0.4
           },
           {
             "name": "rejects invalid unit prices, quantities, and tax rates",
@@ -148,30 +148,30 @@
         "total": 4,
         "passedCount": 0,
         "failedCount": 4,
-        "durationMs": 14.6,
+        "durationMs": 15.1,
         "cases": [
           {
             "name": "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
             "passed": false,
-            "durationMs": 3.8,
+            "durationMs": 6.2,
             "error": "TypeError: cart.registerPromoCode is not a function"
           },
           {
             "name": "enforces spend threshold against eligible items only, not excluded items",
             "passed": false,
-            "durationMs": 1.2,
+            "durationMs": 1,
             "error": "TypeError: cart.registerPromoCode is not a function"
           },
           {
             "name": "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
             "passed": false,
-            "durationMs": 2.2,
+            "durationMs": 0.7,
             "error": "TypeError: cart.registerPromoCode is not a function"
           },
           {
             "name": "failed promo application preserves previously active valid promo code",
             "passed": false,
-            "durationMs": 0.7,
+            "durationMs": 0.6,
             "error": "TypeError: cart.registerPromoCode is not a function"
           }
         ]
@@ -182,12 +182,12 @@
         "total": 4,
         "passedCount": 4,
         "failedCount": 0,
-        "durationMs": 8,
+        "durationMs": 9.1,
         "cases": [
           {
             "name": "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
             "passed": true,
-            "durationMs": 0.8
+            "durationMs": 0.7
           },
           {
             "name": "enforces spend threshold against eligible items only, not excluded items",
@@ -197,7 +197,7 @@
           {
             "name": "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
             "passed": true,
-            "durationMs": 0.4
+            "durationMs": 0.3
           },
           {
             "name": "failed promo application preserves previously active valid promo code",
@@ -212,17 +212,17 @@
         "total": 3,
         "passedCount": 3,
         "failedCount": 0,
-        "durationMs": 7.2,
+        "durationMs": 7.8,
         "cases": [
           {
             "name": "calculates subtotal, tax, and total for multiple items",
             "passed": true,
-            "durationMs": 0.8
+            "durationMs": 0.5
           },
           {
             "name": "merges quantities when adding duplicate SKU and removes on zero update",
             "passed": true,
-            "durationMs": 0.4
+            "durationMs": 0.3
           },
           {
             "name": "rejects invalid unit prices, quantities, and tax rates",
@@ -241,7 +241,7 @@
           "failedTests": [
             "enforces spend threshold against eligible items only, not excluded items"
           ],
-          "durationMs": 9.8
+          "durationMs": 10
         },
         {
           "mutantId": "MUT-001-B",
@@ -252,7 +252,7 @@
           "failedTests": [
             "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation"
           ],
-          "durationMs": 9.1
+          "durationMs": 9.3
         },
         {
           "mutantId": "MUT-001-C",
@@ -263,9 +263,16 @@
           "failedTests": [
             "failed promo application preserves previously active valid promo code"
           ],
-          "durationMs": 8.7
+          "durationMs": 8.3
         }
-      ]
+      ],
+      "harborMatrix": {
+        "executionMode": "sandbox-vm",
+        "nopReward": 0,
+        "oracleReward": 1,
+        "nopPassed": true,
+        "oraclePassed": true
+      }
     }
   },
   "repositorySnapshot": {

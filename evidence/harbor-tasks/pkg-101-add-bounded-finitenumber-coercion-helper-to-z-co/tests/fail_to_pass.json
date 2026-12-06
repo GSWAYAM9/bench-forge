@@ -1,0 +1,11 @@
+{
+  "testFile": "packages/zod/src/v4/classic/tests/__benchforge_feature.test.ts",
+  "tests": [
+    "finiteNumber coerces finite values and rejects non-finite values",
+    "finiteNumber enforces inclusive min and max thresholds",
+    "finiteNumber enforces zero thresholds",
+    "src/v4/classic/tests/__benchforge_feature.test.ts finiteNumber coerces finite values and rejects non-finite values",
+    "src/v4/classic/tests/__benchforge_feature.test.ts finiteNumber enforces inclusive min and max thresholds",
+    "src/v4/classic/tests/__benchforge_feature.test.ts finiteNumber enforces zero thresholds"
+  ]
+}

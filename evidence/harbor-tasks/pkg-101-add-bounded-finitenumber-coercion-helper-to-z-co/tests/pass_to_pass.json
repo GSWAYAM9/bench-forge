@@ -1,0 +1,17 @@
+{
+  "testFile": "packages/zod/src/v4/classic/tests/coerce.test.ts",
+  "tests": [
+    "string coercion",
+    "number coercion",
+    "boolean coercion",
+    "bigint coercion",
+    "date coercion",
+    "override input type",
+    "src/v4/classic/tests/coerce.test.ts string coercion",
+    "src/v4/classic/tests/coerce.test.ts number coercion",
+    "src/v4/classic/tests/coerce.test.ts boolean coercion",
+    "src/v4/classic/tests/coerce.test.ts bigint coercion",
+    "src/v4/classic/tests/coerce.test.ts date coercion",
+    "src/v4/classic/tests/coerce.test.ts override input type"
+  ]
+}

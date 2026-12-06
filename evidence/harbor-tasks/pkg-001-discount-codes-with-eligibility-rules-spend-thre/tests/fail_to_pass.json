@@ -1,0 +1,9 @@
+{
+  "testFile": "tests/__benchforge_feature.test.ts",
+  "tests": [
+    "applies case-insensitive percent promo only to eligible categories with max cap and post-discount tax",
+    "enforces spend threshold against eligible items only, not excluded items",
+    "clamps fixed discount to eligible subtotal and re-evaluates after cart mutation",
+    "failed promo application preserves previously active valid promo code"
+  ]
+}

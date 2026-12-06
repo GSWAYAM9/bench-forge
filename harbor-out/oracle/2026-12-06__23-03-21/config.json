@@ -1,0 +1,13 @@
+{
+    "job_name": "2026-12-06__23-03-21",
+    "jobs_dir": "harbor-out\\oracle",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "tasks": [
+        {
+            "path": "evidence\\harbor-tasks\\pkg-101-add-bounded-finitenumber-coercion-helper-to-z-co"
+        }
+    ]
+}

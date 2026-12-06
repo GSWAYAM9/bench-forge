@@ -1,0 +1,8 @@
+{
+  "testFile": "tests/cart.regression.test.ts",
+  "tests": [
+    "calculates subtotal, tax, and total for multiple items",
+    "merges quantities when adding duplicate SKU and removes on zero update",
+    "rejects invalid unit prices, quantities, and tax rates"
+  ]
+}

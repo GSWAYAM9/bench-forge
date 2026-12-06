@@ -1,0 +1,15 @@
+{
+    "task": {
+        "path": "evidence\\harbor-tasks\\pkg-101-add-bounded-finitenumber-coercion-helper-to-z-co"
+    },
+    "trial_name": "pkg-101-add-bounded-finitenumber__8L6ryCw",
+    "trials_dir": "harbor-out\\nop\\2026-12-06__22-54-24",
+    "agent": {
+        "name": "nop"
+    },
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "55832ade-48ec-4556-a4a6-0e1e711c2f1e"
+}

@@ -3,6 +3,8 @@ import {
   ArrowLeft,
   CheckCircle2,
   Download,
+  FolderOutput,
+  Loader2,
   Play,
   RefreshCw,
   ShieldAlert,
@@ -10,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   CandidateEvaluationReport,
+  HarborPackageFiles,
   RepositorySnapshot,
   SuiteRunResult,
   TaskPackage,
@@ -25,7 +28,7 @@ interface PackageInspectorProps {
   onExportPackage: (pkg: TaskPackage) => void;
 }
 
-type InspectorTab = 'requirements' | 'validation' | 'code' | 'sandbox';
+type InspectorTab = 'requirements' | 'validation' | 'code' | 'sandbox' | 'harbor';
 
 function SuiteDetailsList({ suite }: { suite: SuiteRunResult }) {
   return (
@@ -97,6 +100,15 @@ export function PackageInspector({
   const [candidateError, setCandidateError] = useState<string | null>(null);
   const [candidateReport, setCandidateReport] = useState<CandidateEvaluationReport | null>(null);
 
+  const [isExportingHarbor, setIsExportingHarbor] = useState(false);
+  const [harborExport, setHarborExport] = useState<{
+    outputDir: string;
+    files: HarborPackageFiles;
+  } | null>(null);
+  const [harborFileKey, setHarborFileKey] = useState<
+    'taskToml' | 'instructionMd' | 'solveSh' | 'testSh' | 'failToPassJson' | 'passToPassJson' | 'dockerfile'
+  >('taskToml');
+
   const diffLines = useMemo(
     () => computeLineDiff(baseCode, pkg.referenceImplementation),
     [baseCode, pkg.referenceImplementation],
@@ -151,6 +163,32 @@ export function PackageInspector({
     }
   };
 
+  const handleExportHarbor = async () => {
+    setIsExportingHarbor(true);
+    setValidationError(null);
+    try {
+      const resp = await fetch('/api/harbor/export', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ taskPackage: pkg }),
+      });
+      const data = (await resp.json()) as {
+        outputDir?: string;
+        files?: HarborPackageFiles;
+        error?: string;
+      };
+      if (!resp.ok || !data.files || !data.outputDir) {
+        throw new Error(data.error ?? 'Failed to export Harbor v0.25.x bundle');
+      }
+      setHarborExport({ outputDir: data.outputDir, files: data.files });
+      setActiveTab('harbor');
+    } catch (err) {
+      setValidationError(err instanceof Error ? err.message : 'Harbor export failed');
+    } finally {
+      setIsExportingHarbor(false);
+    }
+  };
+
   const report = pkg.lastValidation;
 
   return (
@@ -196,7 +234,20 @@ export function PackageInspector({
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleExportHarbor}
+              disabled={isExportingHarbor}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            >
+              {isExportingHarbor ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <FolderOutput className="h-3.5 w-3.5 text-blue-700" aria-hidden="true" />
+              )}
+              <span>{isExportingHarbor ? 'Exporting...' : 'Export Harbor v0.25'}</span>
+            </button>
             <button
               type="button"
               onClick={() => onExportPackage(pkg)}
@@ -246,6 +297,7 @@ export function PackageInspector({
             { id: 'validation', label: 'Validation Evidence & Mutants' },
             { id: 'code', label: `Reference Diff (+${addedCount} / -${removedCount}) & Tests` },
             { id: 'sandbox', label: 'Candidate Evaluator' },
+            { id: 'harbor', label: 'Harbor v0.25 Package' },
           ] as Array<{ id: InspectorTab; label: string }>
         ).map((tab) => {
           const isActive = activeTab === tab.id;
@@ -377,6 +429,44 @@ export function PackageInspector({
             </div>
           ) : (
             <>
+              {/* Harbor Matrix Summary */}
+              {report.harborMatrix && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="bg-white border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs font-medium text-slate-500">Harbor Baseline (nop) Reward</div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span
+                        className={`text-xl font-semibold font-mono tabular-nums ${
+                          report.harborMatrix.nopPassed ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {report.harborMatrix.nopReward.toFixed(1)}
+                      </span>
+                      <span className="text-xs text-slate-500">expected 0.0</span>
+                    </div>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs font-medium text-slate-500">Harbor Oracle Reward</div>
+                    <div className="mt-1 flex items-baseline gap-2">
+                      <span
+                        className={`text-xl font-semibold font-mono tabular-nums ${
+                          report.harborMatrix.oraclePassed ? 'text-emerald-700' : 'text-red-700'
+                        }`}
+                      >
+                        {report.harborMatrix.oracleReward.toFixed(1)}
+                      </span>
+                      <span className="text-xs text-slate-500">expected 1.0</span>
+                    </div>
+                  </div>
+                  <div className="bg-white border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs font-medium text-slate-500">Execution Engine</div>
+                    <div className="mt-1 text-sm font-mono text-slate-900">
+                      {report.harborMatrix.executionMode}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* 5-Gate Table */}
               <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
@@ -707,6 +797,86 @@ export function PackageInspector({
                 <SuiteDetailsList suite={candidateReport.featureSuite} />
                 <SuiteDetailsList suite={candidateReport.regressionSuite} />
               </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 5: Harbor v0.25.x Package */}
+      {activeTab === 'harbor' && (
+        <div className="space-y-4">
+          {!harborExport ? (
+            <div className="bg-white border border-slate-200 rounded-lg p-8 text-center space-y-3">
+              <p className="text-sm font-medium text-slate-900">
+                Export {pkg.id} as a Harbor v0.25.x Task Directory
+              </p>
+              <p className="text-xs text-slate-600 max-w-xl mx-auto leading-relaxed">
+                Generates <span className="font-mono">instruction.md</span>,{' '}
+                <span className="font-mono">solution/solve.sh</span>,{' '}
+                <span className="font-mono">tests/test.sh</span>,{' '}
+                <span className="font-mono">tests/fail_to_pass.json</span>,{' '}
+                <span className="font-mono">tests/pass_to_pass.json</span>,{' '}
+                <span className="font-mono">environment/Dockerfile</span>, and{' '}
+                <span className="font-mono">task.toml</span> with full 40-char{' '}
+                <span className="font-mono">base_commit</span>.
+              </p>
+              <button
+                type="button"
+                onClick={handleExportHarbor}
+                disabled={isExportingHarbor}
+                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-700 rounded-md hover:bg-blue-800 disabled:opacity-60"
+              >
+                {isExportingHarbor ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <FolderOutput className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>{isExportingHarbor ? 'Generating Harbor Files...' : 'Generate Harbor v0.25 Folder'}</span>
+              </button>
+            </div>
+          ) : (
+            <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+              <div className="px-4 py-3 bg-emerald-50/70 border-b border-emerald-200 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-emerald-900 font-medium">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                  <span>Harbor v0.25.x bundle written to</span>
+                  <span className="font-mono">{harborExport.outputDir}</span>
+                </div>
+                <span className="font-mono text-emerald-800">
+                  harbor run -p {harborExport.files.taskDir} -a oracle -k 1
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1 p-2 bg-slate-50 border-b border-slate-200">
+                {(
+                  [
+                    ['taskToml', 'task.toml'],
+                    ['instructionMd', 'instruction.md'],
+                    ['solveSh', 'solution/solve.sh'],
+                    ['testSh', 'tests/test.sh'],
+                    ['failToPassJson', 'tests/fail_to_pass.json'],
+                    ['passToPassJson', 'tests/pass_to_pass.json'],
+                    ['dockerfile', 'environment/Dockerfile'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setHarborFileKey(key)}
+                    className={`px-2.5 py-1 text-xs font-mono rounded-md transition-colors ${
+                      harborFileKey === key
+                        ? 'bg-white text-slate-900 border border-slate-300 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <pre className="p-4 text-xs font-mono text-slate-800 bg-white overflow-x-auto max-h-[460px] overflow-y-auto leading-relaxed">
+                {harborExport.files[harborFileKey]}
+              </pre>
             </div>
           )}
         </div>

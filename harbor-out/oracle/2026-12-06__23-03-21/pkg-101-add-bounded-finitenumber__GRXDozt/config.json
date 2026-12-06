@@ -1,0 +1,12 @@
+{
+    "task": {
+        "path": "evidence\\harbor-tasks\\pkg-101-add-bounded-finitenumber-coercion-helper-to-z-co"
+    },
+    "trial_name": "pkg-101-add-bounded-finitenumber__GRXDozt",
+    "trials_dir": "harbor-out\\oracle\\2026-12-06__23-03-21",
+    "environment": {
+        "type": "docker",
+        "delete": false
+    },
+    "job_id": "6a2ee30b-274f-47c7-b131-1325f268632f"
+}

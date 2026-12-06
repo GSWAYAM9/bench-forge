@@ -1,0 +1,27 @@
+version = "1.0"
+
+[metadata]
+id = "PKG-001"
+title = "Discount Codes with Eligibility Rules & Spend Thresholds"
+author_name = "BenchForge Coding Task Factory"
+difficulty = "standard"
+category = "feature-development"
+variation_axis = "Eligibility & Thresholds"
+repository = "cart-core"
+base_version = "v1.4.2"
+base_commit = "a8f3d21"
+target_file = "src/cart.ts"
+license = "MIT"
+tags = ["promo-eligibility", "category-exclusions", "spend-threshold", "discount-capping"]
+
+[verifier]
+timeout_sec = 300.0
+
+[agent]
+timeout_sec = 600.0
+
+[environment]
+workdir = "/app"
+cpus = 2
+memory_mb = 4096
+storage_mb = 8192
